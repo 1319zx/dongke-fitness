@@ -31,6 +31,11 @@ const MIME = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
+  '.mp3': 'audio/mpeg',
+  '.mp4': 'video/mp4',
+  '.wav': 'audio/wav',
+  '.webm': 'video/webm',
+  '.ogg': 'audio/ogg',
   '.ico': 'image/x-icon',
   '.txt': 'text/plain; charset=utf-8',
   '.md': 'text/markdown; charset=utf-8'
@@ -95,14 +100,41 @@ const server = http.createServer((req, res) => {
     const headers = {
       'Content-Type': MIME[path.extname(filePath).toLowerCase()] || 'application/octet-stream',
       'Cache-Control': 'no-store',
-      'Content-Length': stat.size
+      'Accept-Ranges': 'bytes'
     };
-    res.writeHead(200, headers);
+    /* 支持单段 Range 请求：让本地预览与 GitHub Pages 一样可以拖动音视频进度。 */
+    const rangeHeader = req.headers.range;
+    let start = 0;
+    let end = stat.size - 1;
+    let partial = false;
+    if (typeof rangeHeader === 'string' && rangeHeader.trim()) {
+      const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());
+      if (match && (match[1] || match[2])) {
+        if (match[1]) {
+          start = Number(match[1]);
+          end = match[2] ? Number(match[2]) : stat.size - 1;
+        } else {
+          const suffixLength = Number(match[2]);
+          start = Math.max(0, stat.size - suffixLength);
+          end = stat.size - 1;
+        }
+        if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= stat.size || end < start) {
+          res.writeHead(416, { 'Content-Range': `bytes */${stat.size}`, 'Content-Length': 0 });
+          res.end();
+          return;
+        }
+        end = Math.min(end, stat.size - 1);
+        partial = true;
+      }
+    }
+    headers['Content-Length'] = end - start + 1;
+    if (partial) headers['Content-Range'] = `bytes ${start}-${end}/${stat.size}`;
+    res.writeHead(partial ? 206 : 200, headers);
     if (req.method === 'HEAD') {
       res.end();
       return;
     }
-    fs.createReadStream(filePath).pipe(res);
+    fs.createReadStream(filePath, { start, end }).pipe(res);
   });
 });
 

@@ -124,15 +124,44 @@ try {
     const name = names.find((n) => n.startsWith('dongke-shell-'));
     if (!name) return false;
     const cache = await caches.open(name);
-    return !!(await cache.match('./assets/videos/bodyweight_squat.mp4')) && !!(await cache.match('./assets/videos/posters/bodyweight_squat.jpg'));
+    const keys = await cache.keys();
+    return {
+      video: !!(await cache.match('./assets/videos/bodyweight_squat.mp4')),
+      poster: !!(await cache.match('./assets/videos/posters/bodyweight_squat.jpg')),
+      audio: !!(await cache.match('./assets/audio/cat_cow.mp3')),
+      audioCount: keys.filter((request) => request.url.includes('/assets/audio/')).length,
+      videoCount: keys.filter((request) => request.url.includes('/assets/videos/') && !request.url.includes('/posters/')).length
+    };
   })()`);
-  check('Service Worker 已预缓存动作视频与海报', cachedMedia);
+  check('Service Worker 已预缓存动作视频、海报与全部语音讲解', cachedMedia && cachedMedia.video && cachedMedia.poster && cachedMedia.audio && cachedMedia.audioCount === 46 && cachedMedia.videoCount === 46, JSON.stringify(cachedMedia));
+  const rangeInfo = await browser.eval(`(async () => {
+    const r = await fetch('assets/audio/cat_cow.mp3', { headers: { Range: 'bytes=100-199' } });
+    return { status: r.status, range: r.headers.get('content-range'), length: r.headers.get('content-length'), type: r.headers.get('content-type') };
+  })()`);
+  check('本地预览服务器支持音视频分段请求', rangeInfo.status === 206 && /^bytes 100-199\/\d+$/.test(rangeInfo.range || '') && rangeInfo.length === '100' && rangeInfo.type === 'audio/mpeg', JSON.stringify(rangeInfo));
   await browser.send('Network.enable');
   await browser.send('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0, connectionType: 'none' });
   await browser.send('Page.reload', { ignoreCache: false });
   await wait(1700);
   const offline = await browser.eval('({ title: document.title, home: !!document.querySelector(".home-screen"), ready: document.readyState })');
   check('断网刷新后仍能从缓存打开应用', offline.home && offline.title.includes('动刻'), JSON.stringify(offline));
+  await browser.clickAction('start-today');
+  await wait(650);
+  await browser.clickAction('player-guide');
+  await wait(1400);
+  const offlineAudio = await browser.eval(`(() => {
+    const a = document.querySelector('#guide-audio');
+    return {
+      panel: !!document.querySelector('.guide-audio'), src: a?.getAttribute('src') || '', state: document.querySelector('.guide-audio')?.getAttribute('data-audio-state') || '',
+      status: document.querySelector('#guide-audio-state')?.textContent || '', readyState: a?.readyState || 0, paused: a?.paused, currentTime: a?.currentTime || 0, duration: a?.duration || 0, error: a?.error ? a.error.code : 0,
+      seekable: a && a.seekable.length ? a.seekable.end(0) : 0
+    };
+  })()`);
+  check('断网时仍能播放已缓存的语音讲解', offlineAudio.panel && offlineAudio.src.startsWith('assets/audio/') && offlineAudio.state === 'playing' && !offlineAudio.paused && offlineAudio.readyState >= 2 && offlineAudio.duration > 10 && offlineAudio.currentTime > 0 && offlineAudio.error === 0 && offlineAudio.seekable > 10, JSON.stringify(offlineAudio));
+  await browser.eval(`(() => { const s = document.querySelector('#guide-audio-progress'); s.value = '50'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await wait(450);
+  const offlineSeek = await browser.eval(`({ currentTime: document.querySelector('#guide-audio')?.currentTime || 0, duration: document.querySelector('#guide-audio')?.duration || 0, error: document.querySelector('#guide-audio')?.error ? document.querySelector('#guide-audio').error.code : 0 })`);
+  check('断网时语音进度仍可拖动定位', offlineSeek.duration > 10 && offlineSeek.currentTime > offlineSeek.duration * 0.4 && offlineSeek.error === 0, JSON.stringify(offlineSeek));
   await browser.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1, connectionType: 'wifi' });
   await wait(300);
 

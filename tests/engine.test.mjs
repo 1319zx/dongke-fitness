@@ -329,6 +329,114 @@ check('睡眠不足会在配餐提示中前置饮食建议', sleepMealPoor.advic
 check('睡眠状态不会擅自改变营养目标', JSON.stringify(sleepMealGood.targets) === JSON.stringify(sleepMealPoor.targets));
 check('睡眠充足不额外堆叠饮食建议', sleepMealGood.advice[0].includes('三餐整体') && !sleepMealGood.advice.some((line) => line.includes('高糖高脂')));
 
+/* ---------- 实际摄入：只按用户记录的食物计算 ---------- */
+check('常见食物库包含 18 种食物且字段完整', D.QUICK_FOODS.length === 18 && D.QUICK_FOODS.every((f) => f.id && f.name && f.group && f.serving && f.kcal > 0 && f.protein >= 0 && f.carbs >= 0 && f.fat >= 0 && f.fiber >= 0));
+check('常见食物库覆盖主食、蛋白、蔬果与饮品零食', new Set(D.QUICK_FOODS.map((f) => f.group)).size === 4 && new Set(D.QUICK_FOODS.map((f) => f.id)).size === 18);
+const oatDish = D.DISHES.find((dish) => dish.id === 'oat_blueberry_bowl');
+check('实际摄入测试菜品存在且数值可核对', oatDish && oatDish.kcal === 485 && oatDish.protein === 29 && oatDish.carbs === 53 && oatDish.fat === 17 && oatDish.fiber === 8);
+const intakeNormalized = E.normalizeIntakeEntry({ mainDishId: 'oat_blueberry_bowl', servings: 1.6, extras: { egg: 2, rice: 0.3, milk: 0, unknown_food: 4 }, updatedAt: 123 });
+check('实际摄入会按 0.25 份步进规范化并过滤未知食物', intakeNormalized && intakeNormalized.mainDishId === 'oat_blueberry_bowl' && intakeNormalized.servings === 1.5 && intakeNormalized.extras.egg === 2 && intakeNormalized.extras.rice === 0.25 && intakeNormalized.extras.milk === undefined && intakeNormalized.extras.unknown_food === undefined && intakeNormalized.updatedAt === '', JSON.stringify(intakeNormalized));
+const intakeClamped = E.normalizeIntakeEntry({ mainDishId: 'oat_blueberry_bowl', servings: 9, extras: { egg: 12, rice: -2 } });
+check('实际摄入会限制主餐和额外食物上限', intakeClamped && intakeClamped.servings === 4 && intakeClamped.extras.egg === 10 && intakeClamped.extras.rice === undefined, JSON.stringify(intakeClamped));
+check('没有实际食物或只有非法主餐时不会保存空记录', E.normalizeIntakeEntry(null) === null && E.normalizeIntakeEntry({}) === null && E.normalizeIntakeEntry({ mainDishId: 'no_such_dish', servings: 1, extras: {} }) === null && E.normalizeIntakeEntry({ mainDishId: 'oat_blueberry_bowl', servings: 0, extras: {} }) === null && E.normalizeIntakeEntry({ mainDishId: 'none', servings: 2, extras: { egg: 0.1 } }) === null);
+const intakeMainCalc = E.calculateIntake({ mainDishId: 'oat_blueberry_bowl', servings: 1.5, extras: { egg: 2, milk: 1 } });
+check('实际摄入按实际主餐份量加额外食物计算', intakeMainCalc && intakeMainCalc.totals.kcal === 1004 && intakeMainCalc.totals.protein === 64.1 && intakeMainCalc.totals.carbs === 92.7 && intakeMainCalc.totals.fat === 41.1 && intakeMainCalc.totals.fiber === 12, JSON.stringify(intakeMainCalc && intakeMainCalc.totals));
+check('实际摄入会列出所吃食物、份量与热量来源', intakeMainCalc && intakeMainCalc.items.length === 3 && intakeMainCalc.mainDish.id === 'oat_blueberry_bowl' && intakeMainCalc.summary.includes('燕麦蓝莓酸奶碗配水煮蛋 1.5 份') && intakeMainCalc.summary.includes('鸡蛋 2 份') && intakeMainCalc.summary.includes('牛奶 1 份'), intakeMainCalc && intakeMainCalc.summary);
+const intakeExtrasOnly = E.calculateIntake({ mainDishId: 'none', servings: 3, extras: { egg: 2 } });
+check('未吃主餐时只计算额外食物，不把份量算进主餐', intakeExtrasOnly && intakeExtrasOnly.mainDish === null && intakeExtrasOnly.items.length === 1 && intakeExtrasOnly.totals.kcal === 156 && intakeExtrasOnly.totals.protein === 12.6, JSON.stringify(intakeExtrasOnly && intakeExtrasOnly.totals));
+check('实际摄入计算会拒绝空记录', E.calculateIntake(null) === null && E.calculateIntake({ mainDishId: 'none', extras: {} }) === null);
+const intakeLogsInput = {
+  '2026-12-31': {
+    breakfast: { mainDishId: 'oat_blueberry_bowl', servings: 1, extras: { egg: 1 } },
+    lunch: { mainDishId: 'none', servings: 0, extras: { tofu: 1 } },
+    snack: { mainDishId: 'none', servings: 0, extras: { egg: 1 } },
+    dinner: { mainDishId: 'no_such_dish', servings: 1, extras: {} }
+  },
+  bad_key: { breakfast: { mainDishId: 'none', extras: { egg: 1 } } },
+  '2026-12-30': { breakfast: { mainDishId: 'no_such_dish', servings: 1, extras: {} } }
+};
+const normalizedIntakeLogs = E.normalizeIntakeLogs(intakeLogsInput);
+check('实际摄入日志只保留合法日期与三餐', Object.keys(normalizedIntakeLogs).join(',') === '2026-12-31' && Object.keys(normalizedIntakeLogs['2026-12-31']).join(',') === 'breakfast,lunch' && normalizedIntakeLogs['2026-12-31'].dinner === undefined && normalizedIntakeLogs['2026-12-31'].snack === undefined);
+const fullIntakeLogs = {
+  '2026-12-31': {
+    breakfast: { mainDishId: 'oat_blueberry_bowl', servings: 1.5, extras: { egg: 2, milk: 1 } },
+    lunch: { mainDishId: 'none', servings: 0, extras: { rice: 1, chicken: 1, vegetables: 1 } },
+    dinner: { mainDishId: 'none', servings: 0, extras: { tofu: 1, sweet_potato: 1, vegetables: 1 } }
+  }
+};
+const fullIntake = E.buildIntakeSummary(fullIntakeLogs, '2026-12-31');
+check('三餐实际摄入汇总与各餐明细一致', fullIntake.complete && fullIntake.hasAny && fullIntake.recordedMeals === 3 && fullIntake.totalMeals === 3 && fullIntake.emptyMeals.length === 0 && fullIntake.mealList.map((m) => m.label).join(',') === '早餐,午餐,晚餐', JSON.stringify({ recorded: fullIntake.recordedMeals, empty: fullIntake.emptyMeals }));
+check('实际摄入合计只由实际食物相加得出', fullIntake.totals.kcal === 1744 && fullIntake.totals.protein === 122.9 && fullIntake.totals.carbs === 190.7 && fullIntake.totals.fat === 53.3 && fullIntake.totals.fiber === 25.1, JSON.stringify(fullIntake.totals));
+check('各餐实际摄入明细正确', fullIntake.meals.breakfast.totals.kcal === 1004 && fullIntake.meals.lunch.totals.kcal === 420 && fullIntake.meals.dinner.totals.kcal === 320);
+const partialIntake = E.buildIntakeSummary(fullIntakeLogs, '2026-12-31');
+const partialOnlyLogs = { '2026-12-31': { breakfast: fullIntakeLogs['2026-12-31'].breakfast } };
+const partialSummary = E.buildIntakeSummary(partialOnlyLogs, '2026-12-31');
+check('只记录一餐时只汇总该餐并标明缺失餐次', partialSummary.recordedMeals === 1 && !partialSummary.complete && partialSummary.emptyMeals.join(',') === 'lunch,dinner' && partialSummary.totals.kcal === 1004 && partialSummary.totals.kcal !== fullIntake.totals.kcal, JSON.stringify(partialSummary.totals));
+check('没有实际记录时不会凭空生成摄入数据', E.buildIntakeSummary({}, '2026-12-31').hasAny === false && E.buildIntakeSummary({}, '2026-12-31').totals.kcal === 0 && E.buildIntakeSummary(fullIntakeLogs, '2026-12-30').hasAny === false && partialIntake.complete === true);
+const intakeTargets = E.calculateNutrition(baseProfile, nutritionDefault);
+const emptyAdvice = E.intakeAdvice(intakeTargets, E.buildIntakeSummary({}, '2026-12-31'));
+const partialAdvice = E.intakeAdvice(intakeTargets, partialSummary);
+const lowActualLogs = {
+  '2026-12-31': {
+    breakfast: { mainDishId: 'none', servings: 0, extras: { egg: 2 } },
+    lunch: { mainDishId: 'none', servings: 0, extras: { vegetables: 1 } },
+    dinner: { mainDishId: 'none', servings: 0, extras: { tofu: 1 } }
+  }
+};
+const lowActual = E.buildIntakeSummary(lowActualLogs, '2026-12-31');
+const completeAdvice = E.intakeAdvice(intakeTargets, lowActual);
+check('未记录与未齐全时不会给出误导性的偏低判断', emptyAdvice.join(' ').includes('还没有记录实际摄入') && partialAdvice.join(' ').includes('1 / 3 餐') && partialAdvice.join(' ').includes('只包含已记录餐次') && partialAdvice.join(' ').includes('暂不判断') && !partialAdvice.some((line) => line.includes('三餐合计比目标')), JSON.stringify({ emptyAdvice, partialAdvice }));
+check('三餐齐全后才根据实际摄入与目标给出建议', lowActual.complete && completeAdvice.some((line) => line.includes('三餐合计比目标低约 1374 千卡')) && completeAdvice.some((line) => line.includes('蛋白质比目标少约')));
+check('实际摄入建议与配餐计划相互独立', fullIntake.totals.kcal !== E.buildMealPlan(baseProfile, nutritionDefault, testDate).totals.kcal && fullIntake.totals.kcal === 1744 && JSON.stringify(fullIntakeLogs['2026-12-31'].breakfast.servings) === '1.5');
+
+/* ---------- 城市与实时天气建议 ---------- */
+check('城市库包含 40 个城市且坐标字段完整', D.CITIES.length === 40 && new Set(D.CITIES.map((c) => c.id)).size === 40 && D.CITIES.every((c) => c.id && c.name && c.region && typeof c.lat === 'number' && c.lat >= 18 && c.lat <= 54 && typeof c.lon === 'number' && c.lon >= 73 && c.lon <= 135));
+check('城市库覆盖八大地区', new Set(D.CITIES.map((c) => c.region)).size === 8 && ['华北', '东北', '华东', '华中', '华南', '西南', '西北', '港澳台'].every((region) => D.CITIES.some((c) => c.region === region)));
+check('城市查询和非法城市回退到默认城市', E.getCity('shanghai').name === '上海' && E.getCity('not-real').id === 'beijing' && E.getCity('not-real').name === '北京');
+const weatherStateDefault = E.normalizeWeatherState({});
+check('天气状态默认以北京、无快照开始', weatherStateDefault.cityId === 'beijing' && weatherStateDefault.snapshot === null && weatherStateDefault.fetchedAt === '', JSON.stringify(weatherStateDefault));
+const weatherStateInvalid = E.normalizeWeatherState({ cityId: 'mars', snapshot: { temperature: 'abc' }, fetchedAt: 'not-a-date' });
+check('天气状态会清洗非法城市、快照与时间', weatherStateInvalid.cityId === 'beijing' && weatherStateInvalid.snapshot === null && weatherStateInvalid.fetchedAt === '', JSON.stringify(weatherStateInvalid));
+const weatherApiPayload = {
+  current: { time: '2026-12-31T01:15', temperature_2m: -0.3, relative_humidity_2m: 36, apparent_temperature: -6.7, is_day: 0, precipitation: 0, weather_code: 3, wind_speed_10m: 19.9 },
+  daily: { weather_code: [3], temperature_2m_max: [2.4], temperature_2m_min: [-7.1], precipitation_probability_max: [10] }
+};
+const weatherSnap = E.weatherFromApi(weatherApiPayload);
+check('Open-Meteo 返回会转换成天气快照', weatherSnap && weatherSnap.temperature === -0.3 && weatherSnap.apparent === -6.7 && weatherSnap.humidity === 36 && weatherSnap.windSpeed === 19.9 && weatherSnap.weatherCode === 3 && weatherSnap.isDay === false && weatherSnap.maxTemp === 2.4 && weatherSnap.minTemp === -7.1 && weatherSnap.rainChance === 10 && weatherSnap.observedAt === '2026-12-31T01:15', JSON.stringify(weatherSnap));
+check('缺失每日数据时会用当前温度补齐', E.weatherFromApi({ current: { temperature_2m: 19, weather_code: 1 } }).maxTemp === 19 && E.weatherFromApi({ current: { temperature_2m: 19 } }).rainChance === null);
+check('天气快照拒绝缺失温度并限制异常取值', E.weatherFromApi({}) === null && E.weatherFromApi({ current: { temperature_2m: 'abc' } }) === null && E.normalizeWeatherSnapshot({ temperature: 20, apparent: null, humidity: 300, windSpeed: 500, weatherCode: 61, rainChance: 300 }).humidity === 100 && E.normalizeWeatherSnapshot({ temperature: 20, apparent: null, humidity: 300, windSpeed: 500, weatherCode: 61, rainChance: 300 }).windSpeed === 300 && E.normalizeWeatherSnapshot({ temperature: 20, apparent: null, humidity: 300, windSpeed: 500, weatherCode: 61, rainChance: 300 }).rainChance === 100);
+const weatherMetaCases = [[0, '晴', 'sun', 'clear'], [1, '晴间多云', 'cloud', 'clear'], [2, '多云', 'cloud', 'cloudy'], [3, '阴', 'cloud', 'cloudy'], [45, '雾', 'fog', 'fog'], [51, '毛毛雨', 'rain', 'rain'], [61, '小雨', 'rain', 'rain'], [71, '小雪', 'snow', 'snow'], [80, '阵雨', 'rain', 'rain'], [95, '雷暴', 'storm', 'storm'], [96, '雷暴伴冰雹', 'storm', 'storm']];
+check('WMO 天气码会映射为中文、图标与类别', weatherMetaCases.every(([code, label, icon, kind]) => { const m = E.weatherMetaFor(code); return m.label === label && m.icon === icon && m.kind === kind; }) && E.weatherMetaFor(999).label === '天气信息');
+const wsBase = { temperature: 20, apparent: 20, humidity: 50, windSpeed: 10, precipitation: 0, weatherCode: 0, isDay: true, maxTemp: 24, minTemp: 16, rainChance: 10 };
+const ws = (overrides) => Object.assign({}, wsBase, overrides);
+const adviceMild = E.weatherAdvice(ws({}));
+const adviceCold = E.weatherAdvice(ws({ temperature: -0.3, apparent: -6.7, weatherCode: 3, maxTemp: 2.4, minTemp: -7.1, windSpeed: 19.9 }));
+const adviceRain = E.weatherAdvice(ws({ weatherCode: 61, rainChance: 80 }));
+const adviceSnow = E.weatherAdvice(ws({ weatherCode: 71 }));
+const adviceStorm = E.weatherAdvice(ws({ weatherCode: 95 }));
+const adviceFog = E.weatherAdvice(ws({ weatherCode: 45 }));
+const adviceWind = E.weatherAdvice(ws({ weatherCode: 2, windSpeed: 30 }));
+const adviceHot = E.weatherAdvice(ws({ temperature: 35, apparent: 36, maxTemp: 36, weatherCode: 0, rainChance: 0 }));
+const adviceColdEdge = E.weatherAdvice(ws({ temperature: -2, apparent: -2, weatherCode: 0, maxTemp: 5, rainChance: 0 }));
+const adviceCoolEdge = E.weatherAdvice(ws({ temperature: -1, apparent: -1.9, weatherCode: 2, maxTemp: 10, rainChance: 0 }));
+const adviceRainEdge = E.weatherAdvice(ws({ weatherCode: 2, rainChance: 40, windSpeed: 29 }));
+const adviceRainLow = E.weatherAdvice(ws({ weatherCode: 0, rainChance: 39 }));
+const adviceWarmTip = E.weatherAdvice(ws({ temperature: 30, apparent: 31, maxTemp: 32, weatherCode: 0, rainChance: 0 }));
+const adviceWindTip = E.weatherAdvice(ws({ weatherCode: 2, windSpeed: 20, rainChance: 0 }));
+check('温和晴朗天气推荐室外运动', adviceMild.activity === 'outdoor' && adviceMild.label === '室外运动' && adviceMild.title.includes('户外') && adviceMild.reasons.some((line) => line.includes('快走、慢跑')));
+check('体感严寒时推荐室内训练并说明原因', adviceCold.activity === 'indoor' && adviceCold.label === '室内训练' && adviceCold.title.includes('室内训练') && adviceCold.reason.includes('体感约 -6.7°C') && adviceCold.tips.length === 2);
+check('雨、雪、雷暴、雾天气均推荐室内', [adviceRain, adviceSnow, adviceStorm, adviceFog].every((a) => a.activity === 'indoor') && adviceRain.reason.includes('小雨') && adviceRain.reason.includes('降水概率约 80%') && adviceSnow.reason.includes('小雪') && adviceStorm.reason.includes('雷暴') && adviceFog.reason.includes('能见度较低'));
+check('大风与高温达到阈值时推荐室内', adviceWind.activity === 'indoor' && adviceWind.reason.includes('风速约 30 km/h') && adviceHot.activity === 'indoor' && adviceHot.reason.includes('最高温约 36°C') && adviceHot.reason.includes('中暑'));
+check('体感 -2°C 是室内外边界：更冷进室内，略高仍可户外', adviceColdEdge.activity === 'indoor' && adviceCoolEdge.activity === 'outdoor' && adviceCoolEdge.reason.includes('注意保暖'));
+check('降水概率 40% 触发室内，39% 保留户外并提示带伞', adviceRainEdge.activity === 'indoor' && adviceRainEdge.reason.includes('降水概率约 40%') && !adviceRainEdge.reason.includes('风速约') && adviceRainLow.activity === 'outdoor' && adviceRainLow.reason.includes('降水概率约 39%') && adviceRainLow.reason.includes('带伞'));
+check('高温但未达 34°C 时保留户外并提醒避开正午', adviceWarmTip.activity === 'outdoor' && adviceWarmTip.reason.includes('避开正午') && adviceWindTip.activity === 'outdoor' && adviceWindTip.reason.includes('风力稍大'));
+check('无天气快照时不生成运动建议', E.weatherAdvice(null) === null && E.weatherAdvice({}) === null);
+const fetchAt = new Date(2026, 11, 31, 9, 0, 0);
+const freshBase = { cityId: 'shanghai', snapshot: weatherSnap, fetchedAt: fetchAt.toISOString() };
+check('30 分钟内且同日认为天气快照新鲜', E.isWeatherFresh(freshBase, new Date(2026, 11, 31, 9, 20, 0)) === true && E.isWeatherFresh(freshBase, new Date(2026, 11, 31, 9, 31, 0)) === false);
+const lateFetch = { cityId: 'shanghai', snapshot: weatherSnap, fetchedAt: new Date(2026, 11, 30, 23, 50, 0).toISOString() };
+check('超时、跨日、缺失时间或异常未来时间都会重新获取天气', E.isWeatherFresh(freshBase, new Date(2026, 11, 31, 9, 31, 0)) === false && E.isWeatherFresh(freshBase, new Date(2026, 11, 31, 23, 59, 0)) === false && E.isWeatherFresh(lateFetch, new Date(2026, 11, 31, 0, 5, 0)) === false && E.isWeatherFresh({ cityId: 'shanghai', snapshot: weatherSnap, fetchedAt: '' }, fetchAt) === false && E.isWeatherFresh({ cityId: 'shanghai', snapshot: null, fetchedAt: fetchAt.toISOString() }, fetchAt) === false && E.isWeatherFresh(freshBase, new Date(2026, 11, 31, 8, 54, 0)) === false);
+
 /* ---------- 输入容错 ---------- */
 const weird = E.generateDaily({ goal: 'not-real', level: 'x', place: 'moon', frequency: 99, duration: 7, focus: [], weight: 'abc' }, null, 'bad-date', 99);
 const normalized = E.normalizeProfile({ goal: 'not-real', level: 'x', place: 'moon', frequency: 99, duration: 7, focus: [], weight: 'abc' });
@@ -358,6 +466,20 @@ check('每个动作都有本地指导视频与海报', exerciseIds.every((id) =>
 const videoFiles = fs.readdirSync(path.join(root, 'assets', 'videos')).filter((name) => name.endsWith('.mp4'));
 check('视频文件与动作库一一对应', videoFiles.length === exerciseIds.length && exerciseIds.every((id) => videoFiles.includes(id + '.mp4')), `${videoFiles.length} vs ${exerciseIds.length}`);
 check('Service Worker 预缓存全部动作视频与海报', exerciseIds.every((id) => sw.includes(`'${id}'`)) && sw.includes("'./assets/videos/' + id + '.mp4'") && sw.includes("'./assets/videos/posters/' + id + '.jpg'"));
+check('每个动作都有本地语音讲解 MP3', exerciseIds.every((id) => {
+  const audio = path.join(root, 'assets', 'audio', id + '.mp3');
+  return fs.existsSync(audio) && fs.statSync(audio).size > 20000;
+}));
+const audioFiles = fs.existsSync(path.join(root, 'assets', 'audio'))
+  ? fs.readdirSync(path.join(root, 'assets', 'audio')).filter((name) => name.endsWith('.mp3'))
+  : [];
+check('语音讲解文件与动作库一一对应', audioFiles.length === exerciseIds.length && exerciseIds.every((id) => audioFiles.includes(id + '.mp3')), `${audioFiles.length} vs ${exerciseIds.length}`);
+check('Service Worker 预缓存全部语音讲解', sw.includes('AUDIO_FILES') && sw.includes("'./assets/audio/' + id + '.mp3'") && sw.includes('cache.addAll(AUDIO_FILES)'));
+check('应用包含 Open-Meteo 实时天气接口与来源声明', appJs.includes('api.open-meteo.com') && appJs.includes('Open-Meteo') && appJs.includes('current=temperature_2m') && appJs.includes('precipitation_probability_max') && appJs.includes('timezone=auto'));
+check('城市天气请求携带所选城市的经纬度', appJs.includes("encodeURIComponent(city.lat)") && appJs.includes("encodeURIComponent(city.lon)") && appJs.includes('function weatherApiUrl'));
+const packageMeta = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+const appVersion = (appJs.match(/APP_VERSION = '([^']+)'/) || [])[1] || '';
+check('应用、Service Worker 与包版本保持一致', !!appVersion && appVersion === packageMeta.version && sw.includes('dongke-shell-v' + appVersion) && sw.includes("const CACHE_NAME = 'dongke-shell-v" + appVersion + "'"), `${appVersion} / ${packageMeta.version}`);
 
 console.log(`通过 ${results.length} 项引擎与内容测试（其中组合计划 ${generated} 份）`);
 fs.writeFileSync(path.join(root, 'tests', 'engine-result.json'), JSON.stringify({ passed: results.length, generated, at: new Date().toISOString() }, null, 2));

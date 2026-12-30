@@ -19,16 +19,83 @@ async function fresh() {
   await browser.goto(BASE);
   await sleep(280);
 }
+async function waitForWeather() {
+  for (let i = 0; i < 50; i++) {
+    const s = await browser.eval(`({ loading: !!document.querySelector('.weather-status--loading'), ready: !!document.querySelector('.weather-hero-temp'), error: !!document.querySelector('.weather-status--error') })`);
+    if (s.ready || s.error || (!s.loading && i >= 4)) return s;
+    await sleep(200);
+  }
+  return { loading: false, ready: false, error: true, timeout: true };
+}
+async function injectIntakeLogs() {
+  await browser.eval(`(() => {
+    const s = JSON.parse(localStorage.getItem('dongke.state.v1'));
+    const d = new Date();
+    const key = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    s.intakeLogs = {};
+    s.intakeLogs[key] = {
+      breakfast: { mainDishId: 'oat_blueberry_bowl', servings: 1.5, extras: { egg: 2, milk: 1 } },
+      lunch: { mainDishId: 'none', servings: 0, extras: { rice: 0.5, vegetables: 1 } },
+      dinner: { mainDishId: 'none', servings: 0, extras: { tofu: 1, sweet_potato: 1, vegetables: 1 } }
+    };
+    localStorage.setItem('dongke.state.v1', JSON.stringify(s));
+  })()`);
+  await browser.goto(BASE);
+  await settle();
+}
 
 try {
   /* ---------- 移动端 ---------- */
   await browser.viewport(390, 844, { dsf: 2, mobile: true });
   await fresh();
+
+  /* ---------- 城市与实时天气（优先真实 Open-Meteo 数据，失败时回退缓存示例） ---------- */
+  await browser.clickAction('weather-open');
+  let weatherState = await waitForWeather();
+  if (!weatherState.ready) {
+    await browser.eval(`(() => {
+      const s = JSON.parse(localStorage.getItem('dongke.state.v1'));
+      s.weather = {
+        cityId: 'beijing',
+        snapshot: { temperature: 1.8, apparent: -1.2, humidity: 42, windSpeed: 12, precipitation: 0, weatherCode: 2, isDay: true, maxTemp: 5, minTemp: -4, rainChance: 10, observedAt: '2026-12-31T09:00' },
+        fetchedAt: new Date().toISOString()
+      };
+      localStorage.setItem('dongke.state.v1', JSON.stringify(s));
+    })()`);
+    await browser.goto(BASE);
+    await settle();
+    await browser.clickAction('weather-open');
+    weatherState = await waitForWeather();
+    console.log('实时天气请求失败，截图改用缓存示例：', JSON.stringify(weatherState));
+  }
+  await blur();
+  await shot('mobile-weather.png');
+  await browser.eval(`(() => {
+    const sc = document.querySelector('.sheet--weather .sheet-scroll');
+    const el = document.querySelector('.weather-cities');
+    if (sc && el) sc.scrollTop += el.getBoundingClientRect().top - sc.getBoundingClientRect().top - 14;
+  })()`);
+  await settle();
+  await blur();
+  await shot('mobile-weather-cities.png');
+  await browser.click('.sheet--weather .sheet-actions [data-action="close-sheet"]');
+  await settle();
+  await browser.eval('document.querySelector("#view").scrollTop = 0');
+  await settle();
+
+  await browser.eval(`(() => {
+    const s = JSON.parse(localStorage.getItem('dongke.state.v1'));
+    s.profile.frequency = 6;
+    localStorage.setItem('dongke.state.v1', JSON.stringify(s));
+  })()`);
+  await browser.goto(BASE);
+  await settle();
   await blur();
   await shot('mobile-home.png');
   await browser.scrollView(620);
   await shot('mobile-home-2.png');
   await blur();
+  await injectIntakeLogs();
 
   /* ---------- 睡眠质量窗口 ---------- */
   await browser.clickAction('sleep-open');
@@ -67,9 +134,32 @@ try {
   await settle();
   await blur();
   await shot('mobile-meal.png');
-  await browser.scrollView(1400);
+  await browser.eval(`(() => {
+    const sc = document.querySelector('#view');
+    const el = document.querySelector('.intake-card');
+    if (sc && el) sc.scrollTop += el.getBoundingClientRect().top - sc.getBoundingClientRect().top - 14;
+  })()`);
+  await settle();
+  await blur();
   await shot('mobile-meal-2.png');
   await browser.scrollView(0);
+  await browser.clickAction('intake-open', '[data-meal="breakfast"]');
+  await settle();
+  await blur();
+  await shot('mobile-intake-form.png');
+  await browser.eval(`(() => {
+    const sc = document.querySelector('.sheet--intake .sheet-scroll');
+    const el = document.querySelector('.intake-live');
+    if (sc && el) {
+      const top = el.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop;
+      sc.scrollTop = top - sc.clientHeight + el.offsetHeight + 70;
+    }
+  })()`);
+  await settle();
+  await blur();
+  await shot('mobile-intake-food.png');
+  await browser.click('.sheet--intake .sheet-close');
+  await settle();
   await browser.clickAction('meal-open-dish', '[data-meal="breakfast"]');
   await settle();
   await shot('mobile-meal-dish.png');
@@ -126,6 +216,17 @@ try {
   await browser.clickAction('player-guide');
   await settle();
   await shot('mobile-action-guide.png');
+  await browser.eval(`(() => {
+    const sc = document.querySelector('.guide-scroll');
+    const el = document.querySelector('.guide-audio');
+    if (sc && el) {
+      const top = el.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop;
+      sc.scrollTop = Math.max(0, top - 150);
+    }
+  })()`);
+  await settle();
+  await blur();
+  await shot('mobile-guide-audio.png');
 
   /* ---------- 四步测评与生成结果 ---------- */
   await fresh();
@@ -177,7 +278,7 @@ try {
   await sleep(550);
   await shot('desktop-home.png');
 
-  console.log('已生成最终截图：', 'desktop-home, mobile-home, mobile-sleep, mobile-sleep-form, mobile-plan, mobile-library, mobile-course-sheet, mobile-exercise-sheet, mobile-meal, mobile-meal-2, mobile-meal-dish, mobile-meal-settings, mobile-sleep-recovery, mobile-meal-sleep, mobile-records, mobile-me, mobile-player, mobile-action-guide, onboarding x5, personalized home');
+  console.log('已生成最终截图：', 'desktop-home, mobile-home, mobile-weather, mobile-weather-cities, mobile-intake-form, mobile-intake-food, mobile-sleep, mobile-sleep-form, mobile-plan, mobile-library, mobile-course-sheet, mobile-exercise-sheet, mobile-meal, mobile-meal-2, mobile-meal-dish, mobile-meal-settings, mobile-sleep-recovery, mobile-meal-sleep, mobile-records, mobile-me, mobile-player, mobile-action-guide, mobile-guide-audio, onboarding x5, personalized home');
   console.log('页面异常：', browser.errors, browser.consoleErrors);
 } finally {
   await browser.close();

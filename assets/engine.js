@@ -754,6 +754,371 @@
     };
   }
 
+  /* ------------------------------------------------------------------ *
+   *  实际摄入：按用户实际吃的主餐与额外食物估算，不用配餐计划代替
+   * ------------------------------------------------------------------ */
+  var INTAKE_STEP = 0.25;
+  var MAX_MAIN_SERVINGS = 4;
+  var MAX_EXTRA_SERVINGS = 10;
+  var QUICK_FOOD_MAP = {};
+  (D.QUICK_FOODS || []).forEach(function (food) { QUICK_FOOD_MAP[food.id] = food; });
+  var DISH_MAP = {};
+  (D.DISHES || []).forEach(function (dish) { DISH_MAP[dish.id] = dish; });
+
+  function quickFoodById(id) {
+    return QUICK_FOOD_MAP[id] || null;
+  }
+
+  function dishById(id) {
+    return DISH_MAP[id] || null;
+  }
+
+  function portionStep(value, max) {
+    var num = Number(value);
+    if (!isFinite(num) || num <= 0) return 0;
+    var stepped = Math.round(num / INTAKE_STEP) * INTAKE_STEP;
+    return clamp(roundTo(stepped, 2), 0, max);
+  }
+
+  function normalizeIntakeEntry(input) {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
+    var dish = dishById(input.mainDishId);
+    var servings = dish ? portionStep(input.servings, MAX_MAIN_SERVINGS) : 0;
+    if (dish && !(servings > 0)) dish = null;
+    var extras = {};
+    var extraInput = input.extras && typeof input.extras === 'object' && !Array.isArray(input.extras) ? input.extras : {};
+    if (extraInput && typeof extraInput === 'object') {
+      Object.keys(extraInput).forEach(function (foodId) {
+        if (!quickFoodById(foodId)) return;
+        var qty = portionStep(extraInput[foodId], MAX_EXTRA_SERVINGS);
+        if (qty > 0) extras[foodId] = qty;
+      });
+    }
+    var hasDish = !!dish;
+    var hasExtras = Object.keys(extras).length > 0;
+    if (!hasDish && !hasExtras) return null;
+    return {
+      mainDishId: hasDish ? dish.id : 'none',
+      servings: hasDish ? servings : 0,
+      extras: extras,
+      updatedAt: typeof input.updatedAt === 'string' ? input.updatedAt : ''
+    };
+  }
+
+  function normalizeIntakeLogs(input) {
+    var out = {};
+    if (!input || typeof input !== 'object' || Array.isArray(input)) return out;
+    Object.keys(input).forEach(function (key) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) return;
+      var row = input[key];
+      if (!row || typeof row !== 'object' || Array.isArray(row)) return;
+      var clean = {};
+      MEAL_KEYS.forEach(function (mealKey) {
+        var entry = normalizeIntakeEntry(row[mealKey]);
+        if (entry) clean[mealKey] = entry;
+      });
+      if (Object.keys(clean).length) out[key] = clean;
+    });
+    return out;
+  }
+
+  function emptyIntakeTotals() {
+    return { kcal: 0, protein: 0, carbs: 0, fat: 0, fiber: 0 };
+  }
+
+  function addIntakeValue(totals, source, qty) {
+    totals.kcal += Number(source.kcal) * qty;
+    totals.protein += Number(source.protein) * qty;
+    totals.carbs += Number(source.carbs) * qty;
+    totals.fat += Number(source.fat) * qty;
+    totals.fiber += Number(source.fiber) * qty;
+  }
+
+  function roundIntakeTotals(totals) {
+    return {
+      kcal: Math.round(totals.kcal),
+      protein: roundTo(totals.protein, 1),
+      carbs: roundTo(totals.carbs, 1),
+      fat: roundTo(totals.fat, 1),
+      fiber: roundTo(totals.fiber, 1)
+    };
+  }
+
+  function calculateIntake(input) {
+    var entry = normalizeIntakeEntry(input);
+    if (!entry) return null;
+    var items = [];
+    var totals = emptyIntakeTotals();
+    var dish = entry.mainDishId !== 'none' ? dishById(entry.mainDishId) : null;
+    if (dish && entry.servings > 0) {
+      addIntakeValue(totals, dish, entry.servings);
+      items.push({
+        kind: 'dish',
+        id: dish.id,
+        name: dish.name,
+        emoji: dish.emoji || '',
+        qty: entry.servings,
+        serving: '菜品基础份量 × ' + entry.servings.toFixed(2).replace(/0+$/, '').replace(/\.$/, '') + ' 份'
+      });
+    }
+    Object.keys(entry.extras).forEach(function (foodId) {
+      var food = quickFoodById(foodId);
+      if (!food) return;
+      var qty = entry.extras[foodId];
+      addIntakeValue(totals, food, qty);
+      items.push({
+        kind: 'food',
+        id: food.id,
+        name: food.name,
+        emoji: '',
+        qty: qty,
+        serving: food.serving
+      });
+    });
+    var summaryParts = [];
+    if (dish && entry.servings > 0) summaryParts.push(dish.name + ' ' + entry.servings + ' 份');
+    Object.keys(entry.extras).forEach(function (foodId) {
+      var food = quickFoodById(foodId);
+      if (food) summaryParts.push(food.name + ' ' + entry.extras[foodId] + ' 份');
+    });
+    return {
+      entry: entry,
+      mainDish: dish && entry.servings > 0 ? dish : null,
+      items: items,
+      summary: summaryParts.join(' + '),
+      totals: roundIntakeTotals(totals)
+    };
+  }
+
+  function buildIntakeSummary(logsInput, date) {
+    var logs = normalizeIntakeLogs(logsInput);
+    var key = typeof date === 'string' ? date : toDateKey(date || new Date());
+    var totals = emptyIntakeTotals();
+    var meals = {};
+    var mealList = [];
+    MEAL_KEYS.forEach(function (mealKey) {
+      var entry = logs[key] && logs[key][mealKey];
+      var calc = entry ? calculateIntake(entry) : null;
+      meals[mealKey] = calc;
+      if (!calc) return;
+      mealList.push({
+        key: mealKey,
+        label: (D.MEAL_META[mealKey] && D.MEAL_META[mealKey].label) || mealKey,
+        calc: calc
+      });
+      addIntakeValue(totals, calc.totals, 1);
+    });
+    var emptyMeals = MEAL_KEYS.filter(function (mealKey) { return !meals[mealKey]; });
+    return {
+      date: key,
+      meals: meals,
+      mealList: mealList,
+      recordedMeals: mealList.length,
+      totalMeals: MEAL_KEYS.length,
+      complete: mealList.length === MEAL_KEYS.length,
+      hasAny: mealList.length > 0,
+      emptyMeals: emptyMeals,
+      totals: roundIntakeTotals(totals)
+    };
+  }
+
+  function intakeAdvice(targetsInput, summaryInput) {
+    var summary = summaryInput || { hasAny: false, complete: false, recordedMeals: 0, totalMeals: 3, emptyMeals: MEAL_KEYS.slice(), totals: emptyIntakeTotals() };
+    if (!summary.hasAny) {
+      return ['还没有记录实际摄入。吃完一餐后记下实际吃的主餐和额外食物，这里才会按真实摄入估算营养，而不是把配餐计划当成已经吃下。'];
+    }
+    if (!summary.complete) {
+      var missing = (summary.emptyMeals || []).map(function (mealKey) {
+        return (D.MEAL_META[mealKey] && D.MEAL_META[mealKey].label) || mealKey;
+      });
+      return [
+        '目前已记录 ' + summary.recordedMeals + ' / ' + summary.totalMeals + ' 餐。这里的合计只包含已记录餐次，未记录的餐次不按“没吃”处理，也暂不判断全天偏高或偏低。',
+        '记录完' + (missing.length ? missing.join('、') : '剩余餐次') + '后，会给出与每日目标对照的实际营养建议。'
+      ];
+    }
+    var targets = targetsInput || {};
+    return nutritionAdvice(targets, summary.totals);
+  }
+
+  /* ------------------------------------------------------------------ *
+   *  城市与天气：把 Open-Meteo 返回整理成快照，并按天气给出室内 / 室外建议
+   *  天气建议只基于天气本身，不替代当地气象台预警与个人健康状况判断。
+   * ------------------------------------------------------------------ */
+  var DEFAULT_CITY = { id: 'beijing', name: '北京', region: '华北', lat: 39.9042, lon: 116.4074 };
+
+  function getCity(cityId) {
+    var cities = D.CITIES || [];
+    for (var i = 0; i < cities.length; i++) {
+      if (cities[i].id === cityId) return cities[i];
+    }
+    return cities[0] || DEFAULT_CITY;
+  }
+
+  function weatherMetaFor(code) {
+    var c = Number(code);
+    var meta = { icon: 'cloud', tone: 'cloudy', kind: 'cloudy', label: '天气信息' };
+    if (!isFinite(c)) return meta;
+    if (c === 0) return { icon: 'sun', tone: 'clear', kind: 'clear', label: '晴' };
+    if (c === 1) return { icon: 'cloud', tone: 'clear', kind: 'clear', label: '晴间多云' };
+    if (c === 2) return { icon: 'cloud', tone: 'cloudy', kind: 'cloudy', label: '多云' };
+    if (c === 3) return { icon: 'cloud', tone: 'cloudy', kind: 'cloudy', label: '阴' };
+    if (c === 45) return { icon: 'fog', tone: 'fog', kind: 'fog', label: '雾' };
+    if (c === 48) return { icon: 'fog', tone: 'fog', kind: 'fog', label: '雾凇' };
+    if (c === 51 || c === 53 || c === 55) return { icon: 'rain', tone: 'rain', kind: 'rain', label: '毛毛雨' };
+    if (c === 56 || c === 57) return { icon: 'rain', tone: 'rain', kind: 'rain', label: '冻毛毛雨' };
+    if (c === 61) return { icon: 'rain', tone: 'rain', kind: 'rain', label: '小雨' };
+    if (c === 63) return { icon: 'rain', tone: 'rain', kind: 'rain', label: '中雨' };
+    if (c === 65) return { icon: 'rain', tone: 'rain', kind: 'rain', label: '大雨' };
+    if (c === 66 || c === 67) return { icon: 'rain', tone: 'rain', kind: 'rain', label: '冻雨' };
+    if (c === 71) return { icon: 'snow', tone: 'snow', kind: 'snow', label: '小雪' };
+    if (c === 73) return { icon: 'snow', tone: 'snow', kind: 'snow', label: '中雪' };
+    if (c === 75) return { icon: 'snow', tone: 'snow', kind: 'snow', label: '大雪' };
+    if (c === 77) return { icon: 'snow', tone: 'snow', kind: 'snow', label: '雪粒' };
+    if (c === 80) return { icon: 'rain', tone: 'rain', kind: 'rain', label: '阵雨' };
+    if (c === 81) return { icon: 'rain', tone: 'rain', kind: 'rain', label: '较强阵雨' };
+    if (c === 82) return { icon: 'rain', tone: 'rain', kind: 'rain', label: '强阵雨' };
+    if (c === 85) return { icon: 'snow', tone: 'snow', kind: 'snow', label: '阵雪' };
+    if (c === 86) return { icon: 'snow', tone: 'snow', kind: 'snow', label: '强阵雪' };
+    if (c === 95) return { icon: 'storm', tone: 'storm', kind: 'storm', label: '雷暴' };
+    if (c === 96 || c === 99) return { icon: 'storm', tone: 'storm', kind: 'storm', label: '雷暴伴冰雹' };
+    return meta;
+  }
+
+  function weatherNumber(value, fallback, min, max) {
+    var num = Number(value);
+    if (!isFinite(num)) return fallback;
+    if (min !== undefined && num < min) num = min;
+    if (max !== undefined && num > max) num = max;
+    return num;
+  }
+
+  function normalizeWeatherSnapshot(input) {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
+    var temperature = Number(input.temperature);
+    if (!isFinite(temperature)) return null;
+    var apparent = weatherNumber(input.apparent, temperature, -80, 70);
+    var maxTemp = weatherNumber(input.maxTemp, temperature, -80, 70);
+    var minTemp = weatherNumber(input.minTemp, temperature, -80, 70);
+    var rainRaw = input.rainChance;
+    var rainChance = rainRaw === null || rainRaw === undefined || rainRaw === '' ? null : weatherNumber(rainRaw, null, 0, 100);
+    var code = Number(input.weatherCode);
+    var isDay = !(input.isDay === false || input.isDay === 0 || input.is_day === 0);
+    return {
+      temperature: roundTo(clamp(temperature, -80, 70), 1),
+      apparent: roundTo(clamp(apparent, -80, 70), 1),
+      humidity: Math.round(weatherNumber(input.humidity, 0, 0, 100)),
+      windSpeed: roundTo(weatherNumber(input.windSpeed, 0, 0, 300), 1),
+      precipitation: roundTo(weatherNumber(input.precipitation, 0, 0, 1000), 1),
+      weatherCode: isFinite(code) ? Math.round(code) : null,
+      isDay: isDay,
+      maxTemp: roundTo(clamp(Math.max(maxTemp, minTemp), -80, 70), 1),
+      minTemp: roundTo(clamp(Math.min(maxTemp, minTemp), -80, 70), 1),
+      rainChance: rainChance === null ? null : Math.round(rainChance),
+      observedAt: typeof input.observedAt === 'string' ? input.observedAt : ''
+    };
+  }
+
+  function weatherFromApi(data) {
+    if (!data || typeof data !== 'object' || !data.current) return null;
+    var current = data.current;
+    var daily = data.daily && typeof data.daily === 'object' ? data.daily : {};
+    var dailyMax = Array.isArray(daily.temperature_2m_max) ? daily.temperature_2m_max[0] : undefined;
+    var dailyMin = Array.isArray(daily.temperature_2m_min) ? daily.temperature_2m_min[0] : undefined;
+    var raw = {
+      temperature: current.temperature_2m,
+      apparent: current.apparent_temperature,
+      humidity: current.relative_humidity_2m,
+      windSpeed: current.wind_speed_10m,
+      precipitation: current.precipitation,
+      weatherCode: current.weather_code,
+      isDay: current.is_day,
+      maxTemp: dailyMax === undefined || dailyMax === null ? current.temperature_2m : dailyMax,
+      minTemp: dailyMin === undefined || dailyMin === null ? current.temperature_2m : dailyMin,
+      rainChance: Array.isArray(daily.precipitation_probability_max) ? daily.precipitation_probability_max[0] : null,
+      observedAt: typeof current.time === 'string' ? current.time : ''
+    };
+    return normalizeWeatherSnapshot(raw);
+  }
+
+  function normalizeWeatherState(input) {
+    var w = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
+    var city = getCity(w.cityId);
+    var fetchedAt = '';
+    if (typeof w.fetchedAt === 'string' && w.fetchedAt) {
+      var parsed = new Date(w.fetchedAt);
+      if (!isNaN(parsed.getTime())) fetchedAt = parsed.toISOString();
+    }
+    return {
+      cityId: city.id,
+      snapshot: normalizeWeatherSnapshot(w.snapshot),
+      fetchedAt: fetchedAt
+    };
+  }
+
+  function isWeatherFresh(weatherInput, nowInput) {
+    var w = normalizeWeatherState(weatherInput);
+    if (!w.snapshot || !w.fetchedAt) return false;
+    var now = nowInput instanceof Date ? nowInput : new Date(nowInput || Date.now());
+    if (isNaN(now.getTime())) now = new Date();
+    var fetched = new Date(w.fetchedAt);
+    if (isNaN(fetched.getTime())) return false;
+    if (toDateKey(fetched) !== toDateKey(now)) return false;
+    var age = now.getTime() - fetched.getTime();
+    return age >= -5 * 60 * 1000 && age <= 30 * 60 * 1000;
+  }
+
+  function weatherAdvice(snapshotInput) {
+    var s = normalizeWeatherSnapshot(snapshotInput);
+    if (!s) return null;
+    var meta = weatherMetaFor(s.weatherCode);
+    var indoorReasons = [];
+    if (['clear', 'cloudy'].indexOf(meta.kind) < 0) {
+      if (meta.kind === 'rain') indoorReasons.push('今天有' + meta.label + '，路面湿滑，户外训练也容易被天气打断。');
+      else if (meta.kind === 'snow') indoorReasons.push('今天有' + meta.label + '，路面湿滑且气温偏低，户外运动风险较高。');
+      else if (meta.kind === 'storm') indoorReasons.push('今天有' + meta.label + '，雷电天气不适合留在户外。');
+      else if (meta.kind === 'fog') indoorReasons.push('今天有' + meta.label + '，能见度较低，户外运动不够安全。');
+      else indoorReasons.push('天气情况不稳定，户外运动的不确定因素较多。');
+    }
+    if (s.rainChance !== null && s.rainChance >= 40) indoorReasons.push('降水概率约 ' + s.rainChance + '%，户外计划容易被天气打断。');
+    if (s.windSpeed >= 30) indoorReasons.push('风速约 ' + s.windSpeed + ' km/h，户外体感会被明显放大。');
+    if (s.maxTemp >= 34) indoorReasons.push('最高温约 ' + s.maxTemp + '°C，户外运动有中暑风险。');
+    if (s.apparent <= -2) indoorReasons.push('体感约 ' + s.apparent + '°C，户外热身和呼吸都会受影响。');
+    if (indoorReasons.length) {
+      return {
+        activity: 'indoor',
+        label: '室内训练',
+        title: '今天更建议室内训练',
+        icon: 'home',
+        tone: 'indoor',
+        reason: indoorReasons.join(' '),
+        reasons: indoorReasons,
+        tips: [
+          '居家徒手、瑜伽垫核心、弹力带或拉伸课程都能完成今天的训练；开窗通风，注意脚下防滑。',
+          '如果仍要外出，缩短时间并做好防雨、防滑或保暖；出现头晕、胸闷等不适请立即停止。'
+        ]
+      };
+    }
+    var outdoorReasons = ['今天' + meta.label + '，体感约 ' + s.apparent + '°C。'];
+    if (s.maxTemp >= 30) outdoorReasons.push('最高温约 ' + s.maxTemp + '°C，建议避开正午，选择清晨或傍晚并注意补水。');
+    else if (s.apparent <= 8) outdoorReasons.push('气温偏凉，户外运动请充分热身，注意保暖。');
+    else outdoorReasons.push('温度和风力比较友好，适合快走、慢跑、骑行或户外徒手训练。');
+    if (s.rainChance !== null && s.rainChance >= 20) outdoorReasons.push('降水概率约 ' + s.rainChance + '%，出门建议带伞或准备室内备选。');
+    if (s.windSpeed >= 20 && s.windSpeed < 30) outdoorReasons.push('风力稍大，注意防风。');
+    return {
+      activity: 'outdoor',
+      label: '室外运动',
+      title: '今天适合到户外动一动',
+      icon: 'sun',
+      tone: 'outdoor',
+      reason: outdoorReasons.join(' '),
+      reasons: outdoorReasons,
+      tips: [
+        '出门前做 5 分钟动态热身；高温天避开正午，及时补水，注意防晒。',
+        '如天气突然变化，可以随时切回室内课程。'
+      ]
+    };
+  }
+
   function buildMealPlan(profileInput, nutritionInput, date, options) {
     options = options || {};
     var p = normalizeProfile(profileInput);
@@ -865,6 +1230,19 @@
     normalizeSleepLogs: normalizeSleepLogs,
     sleepSummary: sleepSummary,
     buildSleepTrend: buildSleepTrend,
+    normalizeIntakeEntry: normalizeIntakeEntry,
+    normalizeIntakeLogs: normalizeIntakeLogs,
+    calculateIntake: calculateIntake,
+    buildIntakeSummary: buildIntakeSummary,
+    intakeAdvice: intakeAdvice,
+    quickFoodById: quickFoodById,
+    getCity: getCity,
+    weatherMetaFor: weatherMetaFor,
+    normalizeWeatherSnapshot: normalizeWeatherSnapshot,
+    weatherFromApi: weatherFromApi,
+    normalizeWeatherState: normalizeWeatherState,
+    isWeatherFresh: isWeatherFresh,
+    weatherAdvice: weatherAdvice,
     MEAL_KEYS: MEAL_KEYS,
     SEX_LABELS: SEX_LABELS,
     LEVEL_LABELS: LEVEL_LABELS,

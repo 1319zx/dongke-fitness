@@ -113,12 +113,38 @@ try {
   })`);
   check('视频指导层展示视频、步骤、呼吸与暂停提示', guideInfo.open && guideInfo.title === guideTargetName && guideInfo.steps === 3 && guideInfo.breath.includes('呼吸') && guideInfo.notes === 2 && guideInfo.pauseNote.includes('训练已暂停') && guideInfo.action.includes('继续训练') && !!guideInfo.video, JSON.stringify(guideInfo));
   check('视频使用当前动作的 MP4 与海报且可自动循环播放', guideInfo.video && guideInfo.exerciseId && guideInfo.video.src === 'assets/videos/' + guideInfo.exerciseId + '.mp4' && guideInfo.video.poster === 'assets/videos/posters/' + guideInfo.exerciseId + '.jpg' && guideInfo.video.autoplay && guideInfo.video.muted && guideInfo.video.loop && guideInfo.video.playsInline && guideInfo.video.error === 0 && guideInfo.video.readyState >= 2 && guideInfo.video.videoWidth === 480 && guideInfo.video.videoHeight === 640 && !guideInfo.video.paused && guideInfo.video.currentTime > 0, JSON.stringify(guideInfo.video));
+  const audioInfo = await browser.eval(`(() => {
+    const a = document.querySelector('#guide-audio');
+    return {
+      panel: !!document.querySelector('.guide-audio'),
+      exerciseId: document.querySelector('.guide-sheet')?.getAttribute('data-exercise-id') || '',
+      state: document.querySelector('.guide-audio')?.getAttribute('data-audio-state') || '',
+      status: document.querySelector('#guide-audio-state')?.textContent || '',
+      label: document.querySelector('.guide-audio-toggle')?.getAttribute('aria-label') || '',
+      src: a?.getAttribute('src') || '', paused: a?.paused, currentTime: a?.currentTime || 0, duration: a?.duration || 0,
+      readyState: a?.readyState || 0, error: a?.error ? a.error.code : 0,
+      timeText: document.querySelector('#guide-audio-time')?.textContent || '',
+      note: document.querySelector('.guide-audio-foot')?.textContent || ''
+    };
+  })()`);
+  check('视频指导提供本地语音讲解并自动播放', audioInfo.panel && !!audioInfo.exerciseId && audioInfo.src === 'assets/audio/' + audioInfo.exerciseId + '.mp3' && audioInfo.state === 'playing' && !audioInfo.paused && audioInfo.readyState >= 2 && audioInfo.duration > 10 && audioInfo.currentTime > 0 && audioInfo.error === 0 && audioInfo.status.includes('正在播放') && audioInfo.label.includes('暂停') && audioInfo.note.includes('独立旁白') && /^\d\d:\d\d \/ \d\d:\d\d$/.test(audioInfo.timeText), JSON.stringify(audioInfo));
+  await browser.clickAction('guide-audio-toggle');
+  await wait(260);
+  const audioPaused = await browser.eval(`({ paused: document.querySelector('#guide-audio')?.paused, state: document.querySelector('.guide-audio')?.getAttribute('data-audio-state') || '', status: document.querySelector('#guide-audio-state')?.textContent || '', label: document.querySelector('.guide-audio-toggle')?.getAttribute('aria-label') || '', time: document.querySelector('#guide-audio')?.currentTime || 0 })`);
+  await browser.clickAction('guide-audio-toggle');
+  await wait(650);
+  const audioResumed = await browser.eval(`({ paused: document.querySelector('#guide-audio')?.paused, state: document.querySelector('.guide-audio')?.getAttribute('data-audio-state') || '', time: document.querySelector('#guide-audio')?.currentTime || 0 })`);
+  check('语音讲解可暂停并继续播放', audioPaused.paused === true && audioPaused.state === 'paused' && audioPaused.status.includes('已暂停') && audioPaused.label.includes('播放') && audioResumed.paused === false && audioResumed.state === 'playing' && audioResumed.time > audioPaused.time + 0.3, JSON.stringify({ audioPaused, audioResumed }));
+  await browser.eval(`(() => { const s = document.querySelector('#guide-audio-progress'); s.value = '50'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await wait(300);
+  const audioSeek = await browser.eval(`({ currentTime: document.querySelector('#guide-audio')?.currentTime || 0, duration: document.querySelector('#guide-audio')?.duration || 0, slider: document.querySelector('#guide-audio-progress')?.value || '', timeText: document.querySelector('#guide-audio-time')?.textContent || '' })`);
+  check('语音讲解进度条可拖动定位', audioSeek.duration > 10 && audioSeek.currentTime > audioSeek.duration * 0.4 && audioSeek.currentTime < audioSeek.duration * 0.8 && Number(audioSeek.slider) > 40 && audioSeek.timeText.includes('/'), JSON.stringify(audioSeek));
   const guideFrozen = await browser.text('#timer-value');
   await wait(1250);
   check('查看视频指导时训练自动暂停且计时冻结', guideFrozen === (await browser.text('#timer-value')) && (await browser.eval('!!document.querySelector(".player.is-paused")')), guideFrozen);
   await browser.click('.guide-actions [data-action="guide-close"]');
   await wait(1500);
-  check('关闭视频指导后计时自动继续', !(await browser.eval('!!document.querySelector(".guide-sheet")')) && !(await browser.eval('!!document.querySelector(".player.is-paused")')) && (await browser.text('#timer-value')) !== guideFrozen, `${guideFrozen} → ${await browser.text('#timer-value')}`);
+  check('关闭视频指导后计时自动继续且语音层已移除', !(await browser.eval('!!document.querySelector(".guide-sheet")')) && !(await browser.eval('!!document.querySelector(".player.is-paused")')) && !(await browser.eval('!!document.querySelector("#guide-audio")')) && (await browser.text('#timer-value')) !== guideFrozen, `${guideFrozen} → ${await browser.text('#timer-value')}`);
 
   await browser.clickAction('player-toggle');
   await wait(180);
@@ -266,6 +292,127 @@ try {
   const reloadedNutrition = await state();
   check('配餐设置刷新后保持', reloadedNutrition.nutrition.diet === 'high_protein' && reloadedNutrition.nutrition.age === 31 && reloadedNutrition.nutrition.activity === 'moderate');
 
+  /* ---------- 三餐实际摄入：只按实际吃的食物估算 ---------- */
+  const intakeKey = await browser.eval(`(() => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); })()`);
+  const intakeOpening = await browser.eval(`({
+    rows: document.querySelectorAll('.intake-row').length,
+    empty: !!document.querySelector('.intake-card--empty'),
+    status: document.querySelector('.intake-card-status')?.textContent || '',
+    planTitle: document.querySelector('.meal-summary-head h2')?.textContent || '',
+    planRows: document.querySelectorAll('.meal-progress-row').length,
+    actualRows: document.querySelectorAll('.intake-progress-row').length
+  })`);
+  check('配餐页将建议计划与实际摄入分开展示', intakeOpening.rows === 3 && intakeOpening.empty && intakeOpening.status.includes('尚未记录') && intakeOpening.planTitle === '今日配餐计划合计' && intakeOpening.planRows === 5 && intakeOpening.actualRows === 0, JSON.stringify(intakeOpening));
+
+  await browser.clickAction('intake-open', '[data-meal="breakfast"]');
+  await wait(280);
+  const intakeSheet = await browser.eval(`({
+    open: !!document.querySelector('.sheet--intake'),
+    meal: document.querySelector('.sheet--intake')?.getAttribute('data-meal') || '',
+    options: document.querySelectorAll('#intake-dish option').length,
+    groups: document.querySelectorAll('#intake-dish optgroup').length,
+    foods: document.querySelectorAll('input[name="intake-extra"]').length,
+    foodGroups: document.querySelectorAll('.intake-food-group').length,
+    selected: document.querySelector('#intake-dish')?.value || '',
+    preview: document.querySelector('#intake-live-kcal')?.textContent || '',
+    buttons: Array.from(document.querySelectorAll('.sheet--intake .sheet-actions .btn')).map((el) => el.textContent.trim())
+  })`);
+  check('实际摄入窗口提供主餐、份量与 18 种常见额外食物', intakeSheet.open && intakeSheet.meal === 'breakfast' && intakeSheet.options === 28 && intakeSheet.groups === 3 && intakeSheet.foods === 18 && intakeSheet.foodGroups === 4 && intakeSheet.selected === 'none' && intakeSheet.preview === '0' && intakeSheet.buttons.includes('保存实际摄入') && intakeSheet.buttons.includes('取消'), JSON.stringify(intakeSheet));
+
+  await browser.eval('document.querySelector(".sheet--intake .btn-dark").click()');
+  await wait(220);
+  check('未选择任何食物时不会保存空摄入记录', !(await state()).intakeLogs?.[intakeKey] && (await browser.eval('!!document.querySelector(".sheet--intake")')) && (await browser.text('.toast')).includes('请选择实际吃的主餐'), await browser.text('.toast'));
+
+  await browser.eval(`(() => { const s = document.querySelector('#intake-dish'); s.value = 'oat_blueberry_bowl'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await browser.setInput('#intake-servings', '1.5');
+  await browser.setInput('input[name="intake-extra"][data-food="egg"]', '2');
+  await browser.setInput('input[name="intake-extra"][data-food="milk"]', '1');
+  await wait(200);
+  const intakeLive = await browser.eval(`({
+    kcal: document.querySelector('#intake-live-kcal')?.textContent || '',
+    macros: document.querySelector('#intake-live-macros')?.textContent || '',
+    items: document.querySelector('#intake-live-items')?.textContent || '',
+    flag: document.querySelector('#intake-live-flag')?.textContent || ''
+  })`);
+  check('实际摄入窗口会按所选主餐与额外食物实时估算', intakeLive.kcal === '1,004' && intakeLive.macros.includes('64.1 g') && intakeLive.items.includes('鸡蛋 2 份') && intakeLive.items.includes('牛奶 1 份') && intakeLive.flag === '已选择食物', JSON.stringify(intakeLive));
+
+  await browser.eval('document.querySelector(".sheet--intake .btn-dark").click()');
+  await wait(380);
+  const afterBreakfastLog = await state();
+  const savedBreakfastIntake = afterBreakfastLog.intakeLogs?.[intakeKey]?.breakfast;
+  check('早餐实际摄入只保存实际选择的主餐与额外食物', savedBreakfastIntake && savedBreakfastIntake.mainDishId === 'oat_blueberry_bowl' && savedBreakfastIntake.servings === 1.5 && savedBreakfastIntake.extras.egg === 2 && savedBreakfastIntake.extras.milk === 1 && Object.keys(savedBreakfastIntake.extras).length === 2, JSON.stringify(savedBreakfastIntake));
+  const intakeAfterBreakfast = await browser.eval(`({
+    status: document.querySelector('.intake-card-status')?.textContent || '',
+    top: document.querySelector('.intake-card-top')?.innerText || '',
+    rows: document.querySelectorAll('.intake-progress-row').length,
+    logs: document.querySelectorAll('.intake-log-list li').length,
+    advice: document.querySelector('.intake-advice')?.innerText || '',
+    breakfastRow: document.querySelector('.intake-row[data-meal="breakfast"]')?.innerText || '',
+    planRows: document.querySelectorAll('.meal-progress-row').length
+  })`);
+  check('早餐实际摄入统计按实际食物更新且不冒充计划', intakeAfterBreakfast.status.includes('1 / 3') && intakeAfterBreakfast.top.includes('1,004') && intakeAfterBreakfast.top.includes('仅汇总已记录餐次') && intakeAfterBreakfast.rows === 5 && intakeAfterBreakfast.logs === 1 && intakeAfterBreakfast.breakfastRow.includes('鸡蛋 2 份') && intakeAfterBreakfast.breakfastRow.includes('1,004') && intakeAfterBreakfast.planRows === 5 && intakeAfterBreakfast.advice.includes('只包含已记录餐次') && intakeAfterBreakfast.advice.includes('暂不判断'), JSON.stringify(intakeAfterBreakfast));
+
+  await browser.clickAction('intake-open', '[data-meal="lunch"]');
+  await wait(250);
+  await browser.setInput('input[name="intake-extra"][data-food="rice"]', '0.5');
+  await browser.setInput('input[name="intake-extra"][data-food="vegetables"]', '1');
+  await wait(180);
+  const lunchPreview = await browser.text('#intake-live-kcal');
+  await browser.eval('document.querySelector(".sheet--intake .btn-dark").click()');
+  await wait(360);
+  const intakeAfterLunch = await browser.eval(`({
+    status: document.querySelector('.intake-card-status')?.textContent || '',
+    top: document.querySelector('.intake-card-top')?.innerText || '',
+    advice: document.querySelector('.intake-advice')?.innerText || '',
+    lunchRow: document.querySelector('.intake-row[data-meal="lunch"]')?.innerText || ''
+  })`);
+  const savedLunchIntake = (await state()).intakeLogs?.[intakeKey]?.lunch;
+  check('可以只记录额外食物，并在未满三餐时只汇总已记录餐次', lunchPreview === '158' && savedLunchIntake && savedLunchIntake.mainDishId === 'none' && savedLunchIntake.extras.rice === 0.5 && savedLunchIntake.extras.vegetables === 1 && intakeAfterLunch.status.includes('2 / 3') && intakeAfterLunch.top.includes('1,162') && intakeAfterLunch.advice.includes('2 / 3 餐') && !intakeAfterLunch.advice.includes('三餐合计比目标') && intakeAfterLunch.lunchRow.includes('米饭 0.5 份'), JSON.stringify({ lunchPreview, savedLunchIntake, intakeAfterLunch }));
+
+  await browser.clickAction('intake-open', '[data-meal="dinner"]');
+  await wait(250);
+  await browser.eval(`(() => { const s = document.querySelector('#intake-dish'); s.value = 'oat_blueberry_bowl'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await wait(150);
+  await browser.eval('document.querySelector(".sheet--intake .btn-dark").click()');
+  await wait(380);
+  const intakeAfterDinner = await browser.eval(`({
+    sheetOpen: !!document.querySelector('.sheet--intake'),
+    status: document.querySelector('.intake-card-status')?.textContent || '',
+    top: document.querySelector('.intake-card-top')?.innerText || '',
+    rows: document.querySelectorAll('.intake-progress-row').length,
+    logs: document.querySelectorAll('.intake-log-list li').length,
+    advice: document.querySelector('.intake-advice')?.innerText || '',
+    toast: document.querySelector('.toast')?.innerText || ''
+  })`);
+  check('三餐实际摄入齐全后才给出与目标对照的分析', !intakeAfterDinner.sheetOpen && intakeAfterDinner.status === '三餐已记录' && intakeAfterDinner.top.includes('1,647') && intakeAfterDinner.rows === 5 && intakeAfterDinner.logs === 3 && intakeAfterDinner.advice.includes('三餐') && !intakeAfterDinner.advice.includes('暂不判断') && intakeAfterDinner.toast.includes('齐全'), JSON.stringify(intakeAfterDinner));
+
+  await browser.goto(BASE);
+  await wait(300);
+  await go('meal');
+  const intakeReloaded = await browser.eval(`({
+    status: document.querySelector('.intake-card-status')?.textContent || '',
+    top: document.querySelector('.intake-card-top')?.innerText || '',
+    logs: document.querySelectorAll('.intake-log-list li').length,
+    breakfastRow: document.querySelector('.intake-row[data-meal="breakfast"]')?.innerText || ''
+  })`);
+  check('实际摄入记录刷新后保持', intakeReloaded.status === '三餐已记录' && intakeReloaded.top.includes('1,647') && intakeReloaded.logs === 3 && intakeReloaded.breakfastRow.includes('燕麦蓝莓酸奶碗配水煮蛋'), JSON.stringify(intakeReloaded));
+  await browser.clickAction('intake-open', '[data-meal="lunch"]');
+  await wait(250);
+  const intakeEditButtons = await browser.eval(`Array.from(document.querySelectorAll('.sheet--intake .sheet-actions .btn')).map((el) => el.textContent.trim())`);
+  check('已有实际摄入时窗口提供修改与清除入口', intakeEditButtons.includes('清除记录') && intakeEditButtons.includes('保存修改'), JSON.stringify(intakeEditButtons));
+  await browser.clickAction('intake-clear');
+  await wait(350);
+  const intakeAfterClear = await browser.eval(`({
+    sheetOpen: !!document.querySelector('.sheet--intake'),
+    status: document.querySelector('.intake-card-status')?.textContent || '',
+    logs: document.querySelectorAll('.intake-log-list li').length,
+    advice: document.querySelector('.intake-advice')?.innerText || '',
+    lunchRow: document.querySelector('.intake-row[data-meal="lunch"]')?.innerText || '',
+    toast: document.querySelector('.toast')?.innerText || ''
+  })`);
+  const afterClearState = await state();
+  check('清除单餐实际摄入后恢复未记录并重新统计', !intakeAfterClear.sheetOpen && intakeAfterClear.status.includes('2 / 3') && intakeAfterClear.logs === 2 && intakeAfterClear.lunchRow.includes('未记录') && intakeAfterClear.advice.includes('暂不判断') && intakeAfterClear.toast.includes('已清除') && afterClearState.intakeLogs?.[intakeKey]?.lunch === undefined, JSON.stringify(intakeAfterClear));
+
   /* ---------- 我的与设置 ---------- */
   await go('me');
   await shot('mobile-me.png');
@@ -325,11 +472,12 @@ try {
   /* ---------- 恢复体验数据 ---------- */
   await go('me');
   await browser.clickAction('confirm-reset');
-  check('恢复数据确认弹层出现', (await browser.text('.sheet--confirm-reset')).includes('恢复体验数据'));
+  const resetConfirmText = await browser.text('.sheet--confirm-reset');
+  check('恢复数据确认弹层出现并说明会清除哪些数据', resetConfirmText.includes('恢复体验数据') && resetConfirmText.includes('实际摄入') && resetConfirmText.includes('城市天气'));
   await browser.clickAction('reset-data');
   await wait(250);
   const reset = await state();
-  check('恢复体验数据后回到初始档案', reset.profile.goal === 'fatloss' && reset.profile.name === '阿跃' && reset.history.length === 10 && reset.sleepLogs && Object.keys(reset.sleepLogs).length >= 7);
+  check('恢复体验数据后回到初始档案并清空实际摄入与天气', reset.profile.goal === 'fatloss' && reset.profile.name === '阿跃' && reset.history.length === 10 && reset.sleepLogs && Object.keys(reset.sleepLogs).length >= 7 && reset.intakeLogs && Object.keys(reset.intakeLogs).length === 0 && reset.weather && reset.weather.cityId === 'beijing' && reset.weather.snapshot === null, JSON.stringify({ intake: reset.intakeLogs, weather: reset.weather }));
   check('恢复后回到首页', (await browser.eval('!!document.querySelector(".home-screen")')));
 
   /* ---------- 睡眠质量与训练 / 配餐联动 ---------- */
@@ -390,6 +538,137 @@ try {
   await browser.clickAction('confirm-reset');
   await browser.clickAction('reset-data');
   await wait(250);
+
+  /* ---------- 城市选择、实时天气与室内 / 室外运动建议 ---------- */
+  await go('me');
+  const meWeatherLink = await browser.eval(`(() => { const el = document.querySelector('.settings-card [data-action="weather-open"]'); return el ? el.innerText : ''; })()`);
+  check('“我的”中提供城市与天气入口', meWeatherLink.includes('城市与天气') && meWeatherLink.includes('实时天气'), meWeatherLink);
+  await go('home');
+  const defaultWeather = await browser.eval(`({ strip: document.querySelector('.weather-strip')?.innerText || '', state: JSON.parse(localStorage.getItem('dongke.state.v1')).weather })`);
+  check('首页提供城市天气入口并默认从北京开始', defaultWeather.strip.includes('城市与天气') && defaultWeather.strip.includes('选择城市') && defaultWeather.state.cityId === 'beijing' && defaultWeather.state.snapshot === null, JSON.stringify(defaultWeather));
+
+  await browser.eval(`(() => {
+    window.__origWeatherFetch = window.fetch;
+    window.__weatherRequests = [];
+    window.__weatherMode = 'success';
+    window.fetch = async (url, opts) => {
+      const u = String(url);
+      if (u.includes('api.open-meteo.com')) {
+        window.__weatherRequests.push(u);
+        if (window.__weatherMode === 'fail') throw new TypeError('mock weather network down');
+        const sh = u.includes('latitude=31.2304');
+        const payload = sh ? {
+          current: { time: '2026-12-31T09:00', temperature_2m: 22.4, relative_humidity_2m: 58, apparent_temperature: 23.1, is_day: 1, precipitation: 0, weather_code: 0, wind_speed_10m: 8.6 },
+          daily: { weather_code: [0], temperature_2m_max: [25.2], temperature_2m_min: [16.8], precipitation_probability_max: [10] }
+        } : {
+          current: { time: '2026-12-31T09:00', temperature_2m: -0.3, relative_humidity_2m: 36, apparent_temperature: -6.7, is_day: 1, precipitation: 0, weather_code: 3, wind_speed_10m: 19.9 },
+          daily: { weather_code: [3], temperature_2m_max: [2.4], temperature_2m_min: [-7.1], precipitation_probability_max: [10] }
+        };
+        return new Response(JSON.stringify(payload), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return window.__origWeatherFetch(url, opts);
+    };
+  })()`);
+  await browser.clickAction('weather-open');
+  await wait(650);
+  const weatherUI = await browser.eval(`({
+    open: !!document.querySelector('.sheet--weather'),
+    city: document.querySelector('.weather-hero-copy h2')?.textContent || '',
+    temp: document.querySelector('.weather-hero-temp b')?.textContent || '',
+    meta: document.querySelector('.weather-hero-copy > p:last-child')?.textContent || '',
+    metrics: document.querySelectorAll('.weather-metrics > div').length,
+    adviceTitle: document.querySelector('.weather-advice h3')?.textContent || '',
+    adviceChip: document.querySelector('.weather-advice-chip')?.textContent || '',
+    adviceReason: document.querySelector('.weather-advice-reason')?.textContent || '',
+    actions: document.querySelectorAll('.weather-advice-actions .btn').length,
+    groups: document.querySelectorAll('.weather-city-group').length,
+    cities: document.querySelectorAll('.weather-city').length,
+    active: document.querySelector('.weather-city.is-active')?.textContent.trim() || '',
+    count: document.querySelector('#weather-city-count')?.textContent || '',
+    requests: window.__weatherRequests.length,
+    url: window.__weatherRequests[0] || '',
+    footnote: document.querySelector('.weather-footnote')?.innerText || '',
+    error: !!document.querySelector('.weather-status--error'),
+    loading: !!document.querySelector('.weather-status--loading')
+  })`);
+  check('城市天气窗口展示城市、实时天气与五项指标', weatherUI.open && weatherUI.city === '北京' && weatherUI.temp === '-0.3°' && weatherUI.meta.includes('阴') && weatherUI.meta.includes('体感 -6.7°') && weatherUI.metrics === 5 && weatherUI.groups === 8 && weatherUI.cities === 40 && weatherUI.active === '北京' && weatherUI.count === '共 40 个城市' && !weatherUI.error && !weatherUI.loading && weatherUI.footnote.includes('Open-Meteo'), JSON.stringify(weatherUI));
+  check('打开天气窗口会按所选城市坐标请求 Open-Meteo', weatherUI.requests === 1 && weatherUI.url.includes('latitude=39.9042') && weatherUI.url.includes('longitude=116.4074') && weatherUI.url.includes('current=temperature_2m') && weatherUI.url.includes('precipitation_probability_max') && weatherUI.url.includes('timezone=auto'), weatherUI.url);
+  check('天气窗口会自动推荐室内训练并给出原因', weatherUI.adviceTitle === '今天更建议室内训练' && weatherUI.adviceChip === '室内训练' && weatherUI.adviceReason.includes('体感约 -6.7°C') && weatherUI.actions === 2, JSON.stringify({ title: weatherUI.adviceTitle, chip: weatherUI.adviceChip, reason: weatherUI.adviceReason }));
+
+  await browser.setInput('#weather-city-search', '华东');
+  await wait(160);
+  const weatherEast = await browser.eval(`({ count: document.querySelector('#weather-city-count')?.textContent || '', cities: Array.from(document.querySelectorAll('.weather-city')).map((el) => el.textContent.trim()) })`);
+  check('城市列表支持按地区搜索', weatherEast.count === '找到 10 个城市' && weatherEast.cities.length === 10 && weatherEast.cities.includes('上海') && weatherEast.cities.includes('青岛'), JSON.stringify(weatherEast));
+  await browser.setInput('#weather-city-search', '不存在');
+  await wait(160);
+  const weatherNoMatch = await browser.eval(`({ empty: document.querySelector('.weather-empty')?.innerText || '', count: document.querySelector('#weather-city-count')?.textContent || '' })`);
+  check('没有匹配城市时显示空状态', weatherNoMatch.empty.includes('没有找到匹配的城市') && weatherNoMatch.count === '找到 0 个城市', JSON.stringify(weatherNoMatch));
+  await browser.clickAction('weather-search-clear');
+  await wait(160);
+  const weatherSearchCleared = await browser.eval(`({ value: document.querySelector('#weather-city-search')?.value || '', cities: document.querySelectorAll('.weather-city').length, count: document.querySelector('#weather-city-count')?.textContent || '' })`);
+  check('清空城市搜索会恢复完整城市列表', weatherSearchCleared.value === '' && weatherSearchCleared.cities === 40 && weatherSearchCleared.count === '共 40 个城市', JSON.stringify(weatherSearchCleared));
+
+  await browser.setInput('#weather-city-search', '上海');
+  await wait(150);
+  await browser.clickAction('weather-city', '[data-city="shanghai"]');
+  await wait(750);
+  const weatherShanghai = await browser.eval(`({
+    city: document.querySelector('.weather-hero-copy h2')?.textContent || '',
+    temp: document.querySelector('.weather-hero-temp b')?.textContent || '',
+    adviceTitle: document.querySelector('.weather-advice h3')?.textContent || '',
+    adviceChip: document.querySelector('.weather-advice-chip')?.textContent || '',
+    active: document.querySelector('.weather-city.is-active')?.textContent.trim() || '',
+    requests: window.__weatherRequests.length,
+    url: window.__weatherRequests.at(-1) || '',
+    searchValue: document.querySelector('#weather-city-search')?.value || '',
+    scrollTop: document.querySelector('.sheet--weather .sheet-scroll')?.scrollTop || 0,
+    error: !!document.querySelector('.weather-status--error'),
+    state: JSON.parse(localStorage.getItem('dongke.state.v1')).weather
+  })`);
+  check('切换城市后重新获取当地天气并改为推荐室外运动', weatherShanghai.city === '上海' && weatherShanghai.temp === '22.4°' && weatherShanghai.adviceTitle === '今天适合到户外动一动' && weatherShanghai.adviceChip === '室外运动' && weatherShanghai.active === '上海' && weatherShanghai.requests === 2 && weatherShanghai.url.includes('latitude=31.2304') && weatherShanghai.url.includes('longitude=121.4737') && weatherShanghai.searchValue === '' && weatherShanghai.scrollTop === 0 && !weatherShanghai.error && weatherShanghai.state.cityId === 'shanghai' && weatherShanghai.state.snapshot.temperature === 22.4 && weatherShanghai.state.snapshot.weatherCode === 0 && Date.parse(weatherShanghai.state.fetchedAt) > 0, JSON.stringify(weatherShanghai));
+
+  await browser.eval("window.__weatherMode = 'fail'");
+  await browser.clickAction('weather-refresh');
+  await wait(600);
+  const weatherFailed = await browser.eval(`({
+    errorText: document.querySelector('.weather-status--error')?.innerText || '',
+    temp: document.querySelector('.weather-hero-temp b')?.textContent || '',
+    adviceChip: document.querySelector('.weather-advice-chip')?.textContent || '',
+    requests: window.__weatherRequests.length,
+    disabled: !!document.querySelector('.weather-refresh-btn')?.disabled,
+    retry: !!document.querySelector('.weather-inline-btn'),
+    state: JSON.parse(localStorage.getItem('dongke.state.v1')).weather
+  })`);
+  check('刷新失败时保留上次天气快照并提供重试', weatherFailed.errorText.includes('天气服务暂时没有响应') && weatherFailed.temp === '22.4°' && weatherFailed.adviceChip === '室外运动' && weatherFailed.requests === 3 && !weatherFailed.disabled && weatherFailed.retry && weatherFailed.state.cityId === 'shanghai' && weatherFailed.state.snapshot.temperature === 22.4, JSON.stringify(weatherFailed));
+  await browser.eval("window.__weatherMode = 'success'");
+  await browser.clickAction('weather-refresh');
+  await wait(700);
+  const weatherRetried = await browser.eval(`({
+    error: !!document.querySelector('.weather-status--error'),
+    loading: !!document.querySelector('.weather-status--loading'),
+    requests: window.__weatherRequests.length,
+    temp: document.querySelector('.weather-hero-temp b')?.textContent || '',
+    adviceChip: document.querySelector('.weather-advice-chip')?.textContent || '',
+    fetchedAt: JSON.parse(localStorage.getItem('dongke.state.v1')).weather.fetchedAt
+  })`);
+  check('点击重试后恢复实时天气并清除错误', !weatherRetried.error && !weatherRetried.loading && weatherRetried.requests === 4 && weatherRetried.temp === '22.4°' && weatherRetried.adviceChip === '室外运动' && Date.parse(weatherRetried.fetchedAt) > Date.now() - 2 * 60 * 1000, JSON.stringify(weatherRetried));
+
+  await browser.click('.sheet--weather .sheet-actions [data-action="close-sheet"]');
+  await wait(300);
+  const weatherHomeStrip = await browser.eval(`({ strip: document.querySelector('.weather-strip')?.innerText || '', tip: document.querySelector('.weather-strip-rec')?.textContent || '', state: JSON.parse(localStorage.getItem('dongke.state.v1')).weather })`);
+  check('关闭天气窗口后首页显示城市、温度与室外运动建议', weatherHomeStrip.strip.includes('上海') && weatherHomeStrip.strip.includes('晴') && weatherHomeStrip.strip.includes('22.4°') && weatherHomeStrip.strip.includes('室外运动') && weatherHomeStrip.state.cityId === 'shanghai' && weatherHomeStrip.state.snapshot.weatherCode === 0, JSON.stringify(weatherHomeStrip));
+
+  await browser.goto(BASE);
+  await wait(350);
+  const weatherReloaded = await browser.eval(`({ strip: document.querySelector('.weather-strip')?.innerText || '', state: JSON.parse(localStorage.getItem('dongke.state.v1')).weather })`);
+  check('刷新应用后仍保留城市与天气快照', weatherReloaded.strip.includes('上海') && weatherReloaded.strip.includes('22.4°') && weatherReloaded.strip.includes('室外运动') && weatherReloaded.state.cityId === 'shanghai' && weatherReloaded.state.snapshot.temperature === 22.4, JSON.stringify(weatherReloaded));
+  await browser.clickAction('weather-open');
+  await wait(450);
+  const weatherCached = await browser.eval(`({ city: document.querySelector('.weather-hero-copy h2')?.textContent || '', temp: document.querySelector('.weather-hero-temp b')?.textContent || '', chip: document.querySelector('.weather-advice-chip')?.textContent || '', error: !!document.querySelector('.weather-status--error') })`);
+  check('30 分钟内的缓存天气打开即可直接使用', weatherCached.city === '上海' && weatherCached.temp === '22.4°' && weatherCached.chip === '室外运动' && !weatherCached.error, JSON.stringify(weatherCached));
+  await browser.clickAction('weather-go');
+  await wait(250);
+  check('天气窗口可直接跳转到今日训练', (await browser.eval('!!document.querySelector(".home-screen")')) && !(await browser.eval('!!document.querySelector(".sheet--weather")')));
 
   /* ---------- 切回桌面尺寸检查 ---------- */
   await browser.viewport(1440, 1000, { dsf: 1, mobile: false });

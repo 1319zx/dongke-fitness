@@ -8,7 +8,7 @@
   var E = window.DK_ENGINE;
   var EX = D.EXERCISES;
   var STORE_KEY = 'dongke.state.v1';
-  var APP_VERSION = '1.3.0';
+  var APP_VERSION = '1.4.0';
   var DAY_NAMES = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
   var WEEK_SHORT = ['一', '二', '三', '四', '五', '六', '日'];
   var WEEK_EN = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
@@ -81,7 +81,13 @@
     wind: '<path d="M3 8h11a3 3 0 1 0-3-3M3 12h15a3 3 0 1 1-3 3M3 16h7a2 2 0 1 1-2 2"/>',
     meal: '<path d="M4 12h16a8 8 0 0 1-16 0z"/><path d="M8 8c0-2 1.1-2.1 1.1-4M12 8c0-2 1.1-2.1 1.1-4M16 8c0-2 1.1-2.1 1.1-4"/><path d="M7 20h10"/>',
     sliders: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
-    sleep: '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z"/><path d="M15 7h4l-4 5h4"/>'
+    sleep: '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z"/><path d="M15 7h4l-4 5h4"/>',
+    search: '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/>',
+    cloud: '<path d="M7 18h10.2a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.2 9.4 4.3 4.3 0 0 0 7 18z"/>',
+    rain: '<path d="M7 15h10.2a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.2 6.4 4.3 4.3 0 0 0 7 15z"/><path d="m8.5 18-1 2.5M12.5 18l-1 2.5M16.5 18l-1 2.5"/>',
+    snow: '<path d="M7 14h10.2a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.2 5.4 4.3 4.3 0 0 0 7 14z"/><path d="M8 18v3M6.5 19.5h3M15 18v3M13.5 19.5h3"/>',
+    storm: '<path d="M7 13h10.2a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.2 4.4 4.3 4.3 0 0 0 7 13z"/><path d="m12.6 13-2.2 4h3l-1.8 4.5"/>',
+    fog: '<path d="M7 12h10.2a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.2 3.4 4.3 4.3 0 0 0 7 12z"/><path d="M4 15h16M6 18.5h12M8.5 22h7"/>'
   };
 
   function icon(name, size, cls) {
@@ -281,6 +287,8 @@
       customToday: null,
       dailyVariant: {},
       sleepLogs: buildSeedSleepLogs(),
+      intakeLogs: {},
+      weather: E.normalizeWeatherState({}),
       nutrition: Object.assign({}, DEFAULT_NUTRITION, { swaps: {} })
     };
   }
@@ -303,6 +311,8 @@
         customToday: parsed.customToday && parsed.customToday.date ? parsed.customToday : null,
         dailyVariant: parsed.dailyVariant && typeof parsed.dailyVariant === 'object' ? parsed.dailyVariant : {},
         sleepLogs: E.normalizeSleepLogs(parsed.sleepLogs && typeof parsed.sleepLogs === 'object' ? parsed.sleepLogs : fallback.sleepLogs),
+        intakeLogs: E.normalizeIntakeLogs(parsed.intakeLogs && typeof parsed.intakeLogs === 'object' ? parsed.intakeLogs : {}),
+        weather: E.normalizeWeatherState(parsed.weather && typeof parsed.weather === 'object' ? parsed.weather : {}),
         nutrition: E.normalizeNutrition(Object.assign({}, fallback.nutrition, parsed.nutrition || {}))
       };
     } catch (err) {
@@ -337,7 +347,12 @@
     guide: null,
     playerTimer: null,
     toastTimer: null,
-    audioCtx: null
+    audioCtx: null,
+    weatherQuery: '',
+    weatherLoading: false,
+    weatherError: '',
+    weatherRequestId: 0,
+    weatherResetScroll: false
   };
 
   /* ------------------------------------------------------------------ *
@@ -639,6 +654,164 @@
     '</section>';
   }
 
+  function currentCity() {
+    return E.getCity(state.weather && state.weather.cityId);
+  }
+
+  function weatherFetchedToday() {
+    var w = state.weather || {};
+    if (!w.snapshot || !w.fetchedAt) return false;
+    var fetched = new Date(w.fetchedAt);
+    if (isNaN(fetched.getTime())) return false;
+    return E.toDateKey(fetched) === todayKey();
+  }
+
+  function fmtTemp(value) {
+    var n = Number(value);
+    if (!isFinite(n)) return '--';
+    return (Math.abs(n - Math.round(n)) < 0.05 ? String(Math.round(n)) : n.toFixed(1)) + '°';
+  }
+
+  function hasWeatherSheet() {
+    return ui.sheets.some(function (sheet) { return sheet.type === 'weather'; });
+  }
+
+  function weatherStripHTML() {
+    var city = currentCity();
+    var w = state.weather || {};
+    var snapshot = w.snapshot;
+    var fetchedToday = weatherFetchedToday();
+    var iconName = 'cloud';
+    var tone = 'idle';
+    var line1 = esc(city.name) + ' · 城市与天气';
+    var line2 = '<b>查看实时天气与室内外建议</b>';
+    var recIcon = 'search';
+    var recLabel = '选择城市';
+    var aria = '城市与天气：' + city.name;
+    if (snapshot && fetchedToday) {
+      var meta = E.weatherMetaFor(snapshot.weatherCode);
+      var advice = E.weatherAdvice(snapshot);
+      iconName = meta.icon;
+      tone = advice ? advice.tone : meta.kind;
+      line1 = esc(city.name) + ' · ' + esc(meta.label);
+      line2 = '<b>' + fmtTemp(snapshot.temperature) + '</b><em>体感 ' + fmtTemp(snapshot.apparent) + '</em>';
+      recIcon = advice ? advice.icon : 'cloud';
+      recLabel = advice ? advice.label : '查看天气';
+      aria = city.name + '，' + meta.label + '，' + fmtTemp(snapshot.temperature) + '，体感 ' + fmtTemp(snapshot.apparent) + '，' + (advice ? advice.title : '查看天气');
+    } else if (ui.weatherLoading) {
+      line1 = esc(city.name) + ' · 正在获取天气';
+      line2 = '<b>正在更新实时天气…</b>';
+      recIcon = 'refresh';
+      recLabel = '更新中';
+    } else if (ui.weatherError && !snapshot) {
+      line1 = esc(city.name) + ' · 天气暂不可用';
+      line2 = '<b>获取失败，点击重试</b>';
+      recIcon = 'refresh';
+      recLabel = '重试';
+    } else if (snapshot && !fetchedToday) {
+      line1 = esc(city.name) + ' · 今日天气';
+      line2 = '<b>点击更新今天的天气</b>';
+    }
+    return '<button type="button" class="weather-strip weather-strip--' + esc(tone) + '" data-action="weather-open" aria-label="' + esc(aria) + '">' +
+      '<span class="weather-strip-icon">' + icon(iconName, 22) + '</span>' +
+      '<span class="weather-strip-copy"><small>' + line1 + '</small>' + line2 + '</span>' +
+      '<span class="weather-strip-rec">' + icon(recIcon, 13) + recLabel + '</span>' +
+      '<span class="weather-strip-chev">' + icon('chevronRight', 15) + '</span>' +
+    '</button>';
+  }
+
+  function updateWeatherViews() {
+    var scrollEl = $('.sheet--weather .sheet-scroll');
+    var resetScroll = !!ui.weatherResetScroll;
+    var keepScroll = resetScroll ? 0 : (scrollEl ? scrollEl.scrollTop : 0);
+    ui.weatherResetScroll = false;
+    var activeId = document.activeElement && document.activeElement.id;
+    refreshView();
+    if (hasWeatherSheet()) {
+      renderSheets();
+      var nextScroll = $('.sheet--weather .sheet-scroll');
+      if (nextScroll) nextScroll.scrollTop = keepScroll;
+      if (activeId === 'weather-city-search' && !resetScroll) focusSelector('#weather-city-search');
+    }
+  }
+
+  function weatherApiUrl(city) {
+    return 'https://api.open-meteo.com/v1/forecast?latitude=' + encodeURIComponent(city.lat) +
+      '&longitude=' + encodeURIComponent(city.lon) +
+      '&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,wind_speed_10m' +
+      '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max' +
+      '&timezone=auto&forecast_days=1';
+  }
+
+  function fetchWeather(force) {
+    if (ui.weatherLoading && !force) return;
+    var city = currentCity();
+    if (!force && E.isWeatherFresh(state.weather, new Date()) && state.weather && state.weather.cityId === city.id) {
+      ui.weatherLoading = false;
+      ui.weatherError = '';
+      updateWeatherViews();
+      return;
+    }
+    var requestId = (Number(ui.weatherRequestId) || 0) + 1;
+    ui.weatherRequestId = requestId;
+    ui.weatherLoading = true;
+    ui.weatherError = '';
+    updateWeatherViews();
+    if (typeof window.fetch !== 'function') {
+      ui.weatherLoading = false;
+      ui.weatherError = '当前浏览器不支持获取实时天气，请更新浏览器后重试。';
+      updateWeatherViews();
+      return;
+    }
+    window.fetch(weatherApiUrl(city), { method: 'GET', cache: 'no-store', headers: { Accept: 'application/json' } })
+      .then(function (response) {
+        if (!response || !response.ok) throw new Error('weather-http-' + (response ? response.status : 'unknown'));
+        return response.json();
+      })
+      .then(function (data) {
+        if (requestId !== (Number(ui.weatherRequestId) || 0)) return;
+        if (currentCity().id !== city.id) return;
+        var snapshot = E.weatherFromApi(data);
+        if (!snapshot) throw new Error('weather-invalid');
+        state.weather = E.normalizeWeatherState({
+          cityId: city.id,
+          snapshot: snapshot,
+          fetchedAt: new Date().toISOString()
+        });
+        saveState();
+        ui.weatherLoading = false;
+        ui.weatherError = '';
+        updateWeatherViews();
+      })
+      .catch(function () {
+        if (requestId !== (Number(ui.weatherRequestId) || 0)) return;
+        ui.weatherLoading = false;
+        ui.weatherError = (typeof navigator !== 'undefined' && navigator.onLine === false)
+          ? '当前网络不可用。联网后再试；如果之前获取过天气，会先显示上次的快照。'
+          : '天气服务暂时没有响应，请稍后重试；如果之前获取过天气，会先显示上次的快照。';
+        updateWeatherViews();
+      });
+  }
+
+  function selectWeatherCity(cityId) {
+    var city = E.getCity(cityId);
+    if (!city) return;
+    ui.weatherRequestId = (Number(ui.weatherRequestId) || 0) + 1;
+    ui.weatherLoading = false;
+    ui.weatherError = '';
+    ui.weatherQuery = '';
+    ui.weatherResetScroll = true;
+    var sameCity = state.weather && state.weather.cityId === city.id;
+    state.weather = E.normalizeWeatherState({
+      cityId: city.id,
+      snapshot: sameCity && state.weather ? state.weather.snapshot : null,
+      fetchedAt: sameCity && state.weather ? state.weather.fetchedAt : ''
+    });
+    saveState();
+    updateWeatherViews();
+    fetchWeather(false);
+  }
+
   function homeHTML() {
     var now = nowDate();
     var plan = getTodayPlan();
@@ -693,6 +866,8 @@
           '<button type="button" class="avatar-btn" data-action="go-tab" data-tab="me" aria-label="查看我的档案">' + esc(firstName) + '<span class="avatar-ping"></span></button>' +
         '</div>' +
       '</header>' +
+
+      weatherStripHTML() +
 
       '<article class="hero-card">' +
         '<div class="hero-top">' +
@@ -1062,6 +1237,7 @@
         settingSwitch('haptics', 'vibrate', '震动反馈', '在支持的设备上提供轻微触感反馈', !!state.settings.haptics) +
         settingLink('open-weight', 'scale', '记录体重', '更新体重，同时校准热量估算') +
         settingLink('sleep-open', 'sleep', '睡眠质量', '记录昨晚睡眠，联动今日训练与配餐') +
+        settingLink('weather-open', 'cloud', '城市与天气', '选择城市，查看实时天气与室内外运动建议') +
         settingLink('confirm-reset', 'refresh', '恢复体验数据', '重新载入初始体验档案与演示记录') +
         settingLink('open-about', 'info', '关于动刻', '版本 ' + APP_VERSION + ' · 产品说明与健康提示') +
       '</section>' +
@@ -1100,6 +1276,7 @@
     var allowed = ['home', 'plan', 'meal', 'records', 'me'];
     if (allowed.indexOf(tab) < 0) tab = 'home';
     ui.sheets = [];
+    ui.weatherQuery = '';
     if (ui.sheets.length === 0) {
       sheetRoot.innerHTML = '';
       ui.sheetTrigger = null;
@@ -1172,9 +1349,96 @@
     '</button>';
   }
 
+  function intakeRowHTML(mealKey, mealLabel, calc) {
+    if (calc) {
+      return '<button type="button" class="intake-row is-recorded" data-action="intake-open" data-meal="' + esc(mealKey) + '" aria-label="修改' + esc(mealLabel) + '实际摄入">' +
+        '<span class="intake-row-ico">' + icon('check', 16) + '</span>' +
+        '<span class="intake-row-copy">' +
+          '<small>实际摄入 · ' + fmtInt(calc.totals.kcal) + ' 千卡</small>' +
+          '<b>' + esc(calc.summary) + '</b>' +
+          '<em>蛋白质 ' + fmtMacro(calc.totals.protein) + ' g · 碳水 ' + fmtMacro(calc.totals.carbs) + ' g · 脂肪 ' + fmtMacro(calc.totals.fat) + ' g</em>' +
+        '</span>' +
+        '<span class="intake-row-action">' + icon('edit', 14) + '修改</span>' +
+      '</button>';
+    }
+    return '<button type="button" class="intake-row is-empty" data-action="intake-open" data-meal="' + esc(mealKey) + '" aria-label="记录' + esc(mealLabel) + '实际摄入">' +
+      '<span class="intake-row-ico">' + icon('meal', 16) + '</span>' +
+      '<span class="intake-row-copy">' +
+        '<small>实际摄入 · 未记录</small>' +
+        '<b>这一餐实际吃了什么？</b>' +
+        '<em>记下实际食物，营养统计只按真实摄入估算</em>' +
+      '</span>' +
+      '<span class="intake-row-action">' + icon('plus', 14) + '记录</span>' +
+    '</button>';
+  }
+
+  function intakeProgressRow(label, actual, target, unit, allowOver) {
+    var pct = target > 0 ? clamp(actual / target * 100, 0, 100) : 0;
+    var over = !allowOver && target > 0 && actual > target * 1.08;
+    return '<div class="intake-progress-row' + (over ? ' is-over' : '') + '">' +
+      '<div class="intake-progress-head"><span>' + esc(label) + '</span><span><b>' +
+        (unit === 'kcal' ? fmtInt(actual) : fmtMacro(actual)) + '</b> / ' +
+        (unit === 'kcal' ? fmtInt(target) + ' 千卡' : fmtMacro(target) + ' ' + unit) +
+      '</span></div>' +
+      '<div class="intake-progress-track" role="progressbar" aria-label="实际' + esc(label) + '" aria-valuemin="0" aria-valuemax="' + target + '" aria-valuenow="' + Math.min(actual, target) + '"><i style="width:' + pct.toFixed(1) + '%"></i></div>' +
+    '</div>';
+  }
+
+  function intakeSummaryHTML(intake, plan, offset) {
+    var t = plan.targets;
+    var totals = intake.totals;
+    var title = offset === 0 ? '今日实际摄入' : '当日实际摄入';
+    var statusText = intake.complete ? '三餐已记录' : (intake.hasAny ? '已记录 ' + intake.recordedMeals + ' / ' + intake.totalMeals + ' 餐' : '尚未记录');
+    var statusTone = intake.complete ? 'is-complete' : (intake.hasAny ? 'is-partial' : 'is-empty');
+    var diff = Math.round(totals.kcal - t.targetKcal);
+    var diffText = intake.complete
+      ? (diff === 0 ? '与目标一致' : '比目标' + (diff > 0 ? '高 ' : '低 ') + fmtInt(Math.abs(diff)) + ' 千卡')
+      : (intake.hasAny ? '仅汇总已记录餐次' : '记录后估算');
+    var body;
+    if (!intake.hasAny) {
+      body = '<div class="intake-empty">' +
+        '<span class="intake-empty-ico">' + icon('meal', 24) + '</span>' +
+        '<b>还没有记录实际摄入</b>' +
+        '<p>在上面任一餐点「记录实际摄入」，选下真正吃的主餐与额外食物。未记录的餐次不会被当成“没吃”，也不会用配餐计划代替。</p>' +
+      '</div>';
+    } else {
+      var mealLogs = '<ul class="intake-log-list" aria-label="已记录餐次">' + intake.mealList.map(function (item) {
+        return '<li><span>' + esc(item.label) + '</span><p>' + esc(item.calc.summary) + '</p><b>' + fmtInt(item.calc.totals.kcal) + ' 千卡</b></li>';
+      }).join('') + '</ul>';
+      var advice = E.intakeAdvice(t, intake);
+      body = '<div class="intake-card-top">' +
+          '<div><b>' + fmtInt(totals.kcal) + '</b><span>千卡 / 目标 ' + fmtInt(t.targetKcal) + '</span></div>' +
+          '<em>' + diffText + '</em>' +
+        '</div>' +
+        '<div class="intake-progress-list">' +
+          intakeProgressRow('热量', totals.kcal, t.targetKcal, 'kcal', false) +
+          intakeProgressRow('蛋白质', totals.protein, t.protein, 'g', false) +
+          intakeProgressRow('碳水化合物', totals.carbs, t.carbs, 'g', false) +
+          intakeProgressRow('脂肪', totals.fat, t.fat, 'g', false) +
+          intakeProgressRow('膳食纤维', totals.fiber, t.fiber, 'g', true) +
+        '</div>' +
+        mealLogs +
+        '<div class="meal-summary-advice intake-advice">' +
+          '<b>' + icon('sparkle', 15) + '实际摄入分析</b>' +
+          advice.map(function (line) { return '<p>' + esc(line) + '</p>'; }).join('') +
+        '</div>';
+    }
+    return '<section class="intake-card' + (intake.hasAny ? '' : ' intake-card--empty') + '" aria-label="' + esc(title) + '">' +
+      '<div class="intake-card-head">' +
+        '<div><p class="overline">ACTUAL INTAKE</p><h2>' + title + '</h2></div>' +
+        '<span class="intake-card-status ' + statusTone + '">' + icon('edit', 13) + statusText + '</span>' +
+      '</div>' +
+      '<p class="intake-card-sub">只统计你实际记录的食物；未记录的餐次不计入，也不会被当作“没吃”。</p>' +
+      body +
+      '<p class="meal-disclaimer intake-disclaimer">' + icon('info', 13) + '<span>实际摄入按菜库基础份量与常见食物份量估算，受品牌、可食部、烹饪方式和实际份量影响，可能与你摄入的真实数值有差异；不构成医疗或临床营养建议。</span></p>' +
+    '</section>';
+  }
+
   function mealHTML() {
     var date = mealDate();
     var plan = currentMealPlan();
+    var dateKey = E.toDateKey(date);
+    var intake = E.buildIntakeSummary(state.intakeLogs || {}, dateKey);
     var t = plan.targets;
     var offset = Number(ui.mealOffset) || 0;
     var relative = mealRelativeLabel(offset);
@@ -1182,10 +1446,10 @@
       ? '按当前目标维持每日消耗'
       : '按「' + t.goalLabel + '」目标' + (t.goalAdjustPct > 0 ? '上调' : '下调') + ' ' + Math.abs(t.goalAdjustPct) + '%';
     var statusTone = 'is-good';
-    var statusLabel = '接近目标';
+    var statusLabel = '计划 · 接近目标';
     var kcalRatio = plan.totals.kcal / t.targetKcal;
-    if (kcalRatio < 0.92) { statusTone = 'is-low'; statusLabel = '略低于目标'; }
-    else if (kcalRatio > 1.08) { statusTone = 'is-high'; statusLabel = '略高于目标'; }
+    if (kcalRatio < 0.92) { statusTone = 'is-low'; statusLabel = '计划 · 略低于目标'; }
+    else if (kcalRatio > 1.08) { statusTone = 'is-high'; statusLabel = '计划 · 略高于目标'; }
     var diffText = plan.kcalDiff === 0
       ? '与目标一致'
       : '比目标' + (plan.kcalDiff > 0 ? '高 ' : '低 ') + fmtInt(Math.abs(plan.kcalDiff)) + ' 千卡';
@@ -1249,15 +1513,17 @@
             '<button type="button" class="dish-btn dish-btn--dark" data-action="meal-open-dish" data-meal="' + meal.key + '" aria-label="查看' + esc(d.name) + '的食材与做法">' + icon('book', 15) + '食材与做法' + icon('chevronRight', 14) + '</button>' +
           '</div>' +
         '</article>' +
+        intakeRowHTML(meal.key, meal.label, intake.meals[meal.key]) +
       '</section>';
     }).join('');
 
     var summaryCard =
-      '<section class="meal-summary" aria-label="每日营养小结">' +
+      '<section class="meal-summary" aria-label="配餐计划合计">' +
         '<div class="meal-summary-head">' +
-          '<div><p class="overline">DAY TOTAL</p><h2>' + (offset === 0 ? '今日营养小结' : '当日营养小结') + '</h2></div>' +
+          '<div><p class="overline">PLAN TOTAL</p><h2>' + (offset === 0 ? '今日配餐计划合计' : '当日配餐计划合计') + '</h2></div>' +
           '<span class="meal-summary-status ' + statusTone + '">' + statusLabel + '</span>' +
         '</div>' +
+        '<p class="meal-summary-sub">' + icon('info', 13) + '以下是动刻建议的三餐搭配合计，不等于你实际吃了多少；实际摄入请记录后查看上方卡片。</p>' +
         '<div class="meal-summary-top">' +
           '<div><b>' + fmtInt(plan.totals.kcal) + '</b><span>千卡 / 目标 ' + fmtInt(t.targetKcal) + '</span></div>' +
           '<em>' + diffText + '</em>' +
@@ -1278,7 +1544,7 @@
 
     return '<div class="screen meal-screen">' +
       '<header class="page-head meal-head">' +
-        '<div><p class="overline">DAILY NUTRITION</p><h1>科学配餐</h1><p class="page-sub">按你的目标与体重，安排每日三餐。</p></div>' +
+        '<div><p class="overline">DAILY NUTRITION</p><h1>科学配餐</h1><p class="page-sub">按目标与体重安排三餐；实际摄入另按你吃下的食物估算。</p></div>' +
         '<button type="button" class="meal-settings-btn" data-action="meal-open-settings" aria-label="调整配餐目标">' + icon('sliders', 18) + '<span>调整</span></button>' +
       '</header>' +
       '<section class="meal-datebar" aria-label="配餐日期">' +
@@ -1290,8 +1556,9 @@
       (offset === 0 ? mealSleepBannerHTML(plan.sleep) : '') +
       targetCard +
       mealsHTML +
+      intakeSummaryHTML(intake, plan, offset) +
       summaryCard +
-      '<p class="meal-footnote">每日 3 餐按早餐 25% · 午餐 40% · 晚餐 35% 分配热量；每餐都提供至少 3 种可选搭配，点「换一份」即可轮换。</p>' +
+      '<p class="meal-footnote">每日 3 餐按早餐 25% · 午餐 40% · 晚餐 35% 分配建议热量；每餐都提供至少 3 种可选搭配，点「换一份」即可轮换。实际摄入在每餐下方记录，并与配餐计划分开统计。</p>' +
     '</div>';
   }
 
@@ -1578,6 +1845,303 @@
   }
 
   /* ------------------------------------------------------------------ *
+   *  城市与实时天气：Open-Meteo 快照 + 室内 / 室外运动建议
+   * ------------------------------------------------------------------ */
+  function filterWeatherCities(query) {
+    var q = String(query || '').trim().toLowerCase();
+    var cities = D.CITIES || [];
+    if (!q) return cities.slice();
+    return cities.filter(function (city) {
+      return city.name.toLowerCase().indexOf(q) >= 0 || city.region.toLowerCase().indexOf(q) >= 0 || city.id.toLowerCase().indexOf(q) >= 0;
+    });
+  }
+
+  function weatherCityListHTML(query) {
+    var cities = filterWeatherCities(query);
+    if (!cities.length) {
+      return '<div class="weather-empty">' +
+        '<span class="weather-empty-ico">' + icon('search', 22) + '</span>' +
+        '<b>没有找到匹配的城市</b>' +
+        '<p>试试输入城市名，或者「华东」「华南」这样的地区名。</p>' +
+        '<button type="button" class="text-btn" data-action="weather-search-clear">清除搜索</button>' +
+      '</div>';
+    }
+    var activeId = currentCity().id;
+    var groups = [];
+    cities.forEach(function (city) {
+      var last = groups[groups.length - 1];
+      if (!last || last.region !== city.region) {
+        last = { region: city.region, cities: [] };
+        groups.push(last);
+      }
+      last.cities.push(city);
+    });
+    return groups.map(function (group) {
+      return '<section class="weather-city-group" aria-label="' + esc(group.region) + '">' +
+        '<h4>' + esc(group.region) + '</h4>' +
+        '<div class="weather-city-grid">' +
+          group.cities.map(function (city) {
+            var active = city.id === activeId;
+            return '<button type="button" class="weather-city' + (active ? ' is-active' : '') + '" data-action="weather-city" data-city="' + esc(city.id) + '" aria-pressed="' + (active ? 'true' : 'false') + '">' +
+              '<span>' + esc(city.name) + '</span>' + (active ? icon('check', 13) : '') +
+            '</button>';
+          }).join('') +
+        '</div>' +
+      '</section>';
+    }).join('');
+  }
+
+  function weatherCityCountText(query) {
+    var count = filterWeatherCities(query).length;
+    var trimmed = String(query || '').trim();
+    return trimmed ? '找到 ' + count + ' 个城市' : '共 ' + count + ' 个城市';
+  }
+
+  function updateWeatherCityList() {
+    var list = $('#weather-city-list');
+    if (list) list.innerHTML = weatherCityListHTML(ui.weatherQuery);
+    var count = $('#weather-city-count');
+    if (count) count.textContent = weatherCityCountText(ui.weatherQuery);
+  }
+
+  function weatherSheetHTML() {
+    var city = currentCity();
+    var w = state.weather || {};
+    var snapshot = w.snapshot;
+    var fetchedToday = weatherFetchedToday();
+    var fresh = E.isWeatherFresh(w, new Date());
+    var meta = snapshot ? E.weatherMetaFor(snapshot.weatherCode) : null;
+    var advice = snapshot ? E.weatherAdvice(snapshot) : null;
+    var tone = meta ? meta.tone : 'idle';
+    var loading = !!ui.weatherLoading;
+    var error = ui.weatherError || '';
+    var heroTop = '<div class="weather-hero-top"><span class="glass-chip">' + icon('cloud', 13) + 'CITY WEATHER</span><span class="glass-chip glass-chip--match">实时天气 · Open-Meteo</span></div>';
+    var heroMain = '<div class="weather-hero-main">' +
+      '<div class="weather-hero-copy">' +
+        '<p class="course-hero-kicker">' + esc(city.region) + ' · CHINA</p>' +
+        '<h2>' + esc(city.name) + '</h2>' +
+        (snapshot
+          ? '<p>' + (fetchedToday ? '今天' : '上次获取') + ' ' + esc(meta.label) + '，体感 ' + fmtTemp(snapshot.apparent) + '</p>'
+          : '<p>选择城市，查看当地实时天气与室内外运动建议。</p>') +
+      '</div>' +
+      (snapshot ? '<div class="weather-hero-temp"><span class="weather-hero-ico">' + icon(meta.icon, 42) + '</span><b>' + fmtTemp(snapshot.temperature) + '</b></div>' : '') +
+    '</div>';
+    var heroStatus = '';
+    if (loading) {
+      heroStatus += '<div class="weather-status weather-status--loading">' + icon('refresh', 14) + '<span>正在获取 ' + esc(city.name) + ' 的实时天气…</span></div>';
+    }
+    if (error) {
+      heroStatus += '<div class="weather-status weather-status--error">' + icon('info', 14) + '<span>' + esc(error) + '</span><button type="button" class="weather-inline-btn" data-action="weather-refresh">重试</button></div>';
+    }
+    if (snapshot && !fetchedToday && !loading) {
+      heroStatus += '<div class="weather-status weather-status--cache">' + icon('clock', 14) + '<span>以上为上次获取的天气快照，点击刷新获取今天的数据。</span></div>';
+    } else if (snapshot && !fresh && !loading && !error) {
+      heroStatus += '<div class="weather-status weather-status--cache">' + icon('clock', 14) + '<span>这份天气快照已超过 30 分钟，点击刷新可获取最新情况。</span></div>';
+    }
+    var metrics = '';
+    if (snapshot) {
+      metrics = '<div class="weather-metrics" aria-label="当前天气详情">' +
+        '<div><span>体感</span><b>' + fmtTemp(snapshot.apparent) + '</b></div>' +
+        '<div><span>最高 / 最低</span><b>' + fmtTemp(snapshot.maxTemp) + ' / ' + fmtTemp(snapshot.minTemp) + '</b></div>' +
+        '<div><span>降水概率</span><b>' + (snapshot.rainChance === null ? '—' : snapshot.rainChance + '%') + '</b></div>' +
+        '<div><span>湿度</span><b>' + snapshot.humidity + '%</b></div>' +
+        '<div><span>风速</span><b>' + snapshot.windSpeed + ' km/h</b></div>' +
+      '</div>';
+    } else if (!loading && !error) {
+      heroStatus += '<div class="weather-status weather-status--loading">' + icon('cloud', 14) + '<span>打开后会自动获取当前城市的天气。</span></div>';
+    }
+    var adviceHTML = advice ? '<section class="weather-advice weather-advice--' + esc(advice.tone) + '" aria-label="今日运动建议">' +
+      '<div class="weather-advice-head">' +
+        '<span class="weather-advice-icon">' + icon(advice.icon, 24) + '</span>' +
+        '<div><p class="overline">TODAY\'S MOVE</p><h3>' + esc(advice.title) + '</h3></div>' +
+        '<span class="weather-advice-chip">' + esc(advice.label) + '</span>' +
+      '</div>' +
+      '<p class="weather-advice-reason">' + esc(advice.reason) + '</p>' +
+      '<ul class="weather-advice-tips">' + advice.tips.map(function (tip) {
+        return '<li>' + icon('check', 14) + '<span>' + esc(tip) + '</span></li>';
+      }).join('') + '</ul>' +
+      '<div class="weather-advice-actions">' +
+        '<button type="button" class="btn btn-dark" data-action="weather-go" data-tab="home">' + icon('dumbbell', 16) + '查看今日训练</button>' +
+        '<button type="button" class="btn btn-ghost" data-action="weather-library">' + icon('book', 15) + '课程库</button>' +
+      '</div>' +
+      '<p class="weather-advice-note">建议依据天气现象、体感温度、降水概率和风速自动生成，不会修改你的档案或今日训练；请同时留意当地气象部门发布的预警。</p>' +
+    '</section>' : '';
+    var updateRow = '<div class="weather-update-row">' +
+      '<span class="weather-update-copy">' + icon('clock', 13) +
+        (w.fetchedAt ? (fetchedToday ? '今天 ' : '上次 ') + timeOfISO(w.fetchedAt) + ' 更新 · ' + esc(city.name) : '尚未获取 ' + esc(city.name) + ' 的天气') +
+        ' · 数据来源 Open-Meteo</span>' +
+      '<button type="button" class="weather-refresh-btn" data-action="weather-refresh"' + (loading ? ' disabled' : '') + '>' + icon('refresh', 14) + (loading ? '更新中' : '刷新天气') + '</button>' +
+    '</div>';
+    return '<div class="sheet-scroll weather-scroll">' +
+        '<header class="weather-hero weather-hero--' + esc(tone) + '">' +
+          '<span class="sheet-handle" aria-hidden="true"></span>' +
+          '<button type="button" class="sheet-close" data-action="close-sheet" aria-label="关闭城市与天气窗口">' + icon('close', 20) + '</button>' +
+          heroTop + heroMain + metrics + heroStatus +
+        '</header>' +
+        '<div class="weather-body">' +
+          updateRow +
+          adviceHTML +
+          '<section class="weather-cities" aria-label="选择城市">' +
+            '<div class="section-row"><div><p class="overline">CHOOSE CITY</p><h3>选择城市</h3></div><span class="weather-city-count" id="weather-city-count">' + weatherCityCountText(ui.weatherQuery) + '</span></div>' +
+            '<p class="weather-cities-hint">切换城市后会重新获取当地实时天气，并在首页显示今天的室内 / 室外运动建议。</p>' +
+            '<div class="weather-search">' +
+              icon('search', 16) +
+              '<input id="weather-city-search" type="search" value="' + esc(ui.weatherQuery) + '" placeholder="搜索城市或地区，如 北京、华东" autocomplete="off" enterkeyhint="search" aria-label="搜索城市或地区">' +
+              '<button type="button" class="weather-search-clear" data-action="weather-search-clear" aria-label="清空城市搜索">清空</button>' +
+            '</div>' +
+            '<div id="weather-city-list" class="weather-city-list" aria-live="polite">' + weatherCityListHTML(ui.weatherQuery) + '</div>' +
+          '</section>' +
+          '<p class="weather-footnote">' + icon('info', 13) + '<span>天气数据来自 <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo</a>（无需登录的公开天气接口）。打开窗口、选择城市或点击刷新时会向 Open-Meteo 发送所选城市的经纬度；天气建议只是一般性参考，不构成医疗建议或安全保证。</span></p>' +
+        '</div>' +
+      '</div>' +
+      '<footer class="sheet-actions"><button type="button" class="btn btn-ghost btn-block" data-action="close-sheet">关闭</button></footer>';
+  }
+
+  /* ------------------------------------------------------------------ *
+   *  实际摄入：按实际吃下的主餐与额外食物记录，独立于配餐计划
+   * ------------------------------------------------------------------ */
+  function intakeFoodGroupsHTML(extras) {
+    var groups = [];
+    (D.QUICK_FOODS || []).forEach(function (food) {
+      var groupName = food.group || '其他';
+      var last = groups[groups.length - 1];
+      if (!last || last.name !== groupName) {
+        last = { name: groupName, foods: [] };
+        groups.push(last);
+      }
+      last.foods.push(food);
+    });
+    return groups.map(function (group) {
+      return '<div class="intake-food-group">' +
+        '<h4>' + esc(group.name) + '</h4>' +
+        '<div class="intake-food-list">' +
+          group.foods.map(function (food) {
+            var qty = Number(extras[food.id]) || 0;
+            return '<div class="intake-food-row">' +
+              '<div class="intake-food-copy"><b>' + esc(food.name) + '</b><small>' + esc(food.serving) + ' · ' + food.kcal + ' 千卡 / 份</small></div>' +
+              '<div class="intake-stepper">' +
+                '<button type="button" class="intake-step" data-action="intake-step" data-food="' + esc(food.id) + '" data-delta="-0.25" aria-label="减少' + esc(food.name) + '">−</button>' +
+                '<input type="number" inputmode="decimal" name="intake-extra" data-food="' + esc(food.id) + '" min="0" max="10" step="0.25" value="' + qty + '" aria-label="' + esc(food.name) + '份数">' +
+                '<button type="button" class="intake-step" data-action="intake-step" data-food="' + esc(food.id) + '" data-delta="0.25" aria-label="增加' + esc(food.name) + '">+</button>' +
+              '</div>' +
+            '</div>';
+          }).join('') +
+        '</div>' +
+      '</div>';
+    }).join('');
+  }
+
+  function intakeDishOptions(selectedId) {
+    var html = '<option value="none"' + (selectedId === 'none' ? ' selected' : '') + '>未吃主餐（只记录额外食物）</option>';
+    E.MEAL_KEYS.forEach(function (mealKey) {
+      var dishes = (D.DISHES || []).filter(function (dish) { return dish.meal === mealKey; });
+      if (!dishes.length) return;
+      var label = (D.MEAL_META[mealKey] && D.MEAL_META[mealKey].label) || mealKey;
+      html += '<optgroup label="' + esc(label) + '">' + dishes.map(function (dish) {
+        return '<option value="' + esc(dish.id) + '"' + (selectedId === dish.id ? ' selected' : '') + '>' + esc(dish.name) + ' · ' + dish.kcal + ' 千卡 / 份</option>';
+      }).join('') + '</optgroup>';
+    });
+    return html;
+  }
+
+  function intakeSheetHTML(mealKey) {
+    var key = E.toDateKey(mealDate());
+    var existing = ((state.intakeLogs || {})[key] || {})[mealKey] || null;
+    var norm = existing ? E.normalizeIntakeEntry(existing) : null;
+    var selectedDish = norm ? norm.mainDishId : 'none';
+    var servings = norm && norm.mainDishId !== 'none' && norm.servings > 0 ? norm.servings : 1;
+    var extras = norm ? norm.extras : {};
+    var initialCalc = norm ? E.calculateIntake(norm) : null;
+    var meta = D.MEAL_META[mealKey];
+    var dateText = dateCN(mealDate());
+    var macroText = initialCalc
+      ? '蛋白质 ' + fmtMacro(initialCalc.totals.protein) + ' g · 碳水 ' + fmtMacro(initialCalc.totals.carbs) + ' g · 脂肪 ' + fmtMacro(initialCalc.totals.fat) + ' g · 纤维 ' + fmtMacro(initialCalc.totals.fiber) + ' g'
+      : '蛋白质 0 g · 碳水 0 g · 脂肪 0 g · 纤维 0 g';
+    return '<div class="sheet-scroll intake-scroll">' +
+        '<header class="intake-hero">' +
+          '<span class="sheet-handle" aria-hidden="true"></span>' +
+          '<button type="button" class="sheet-close" data-action="close-sheet" aria-label="关闭实际摄入窗口">' + icon('close', 20) + '</button>' +
+          '<div class="intake-hero-top"><span class="glass-chip">' + icon('meal', 13) + '实际摄入 · ' + esc(meta.label) + '</span><span class="glass-chip glass-chip--match">' + esc(dateText) + '</span></div>' +
+          '<div class="intake-hero-copy"><p class="course-hero-kicker">ACTUAL INTAKE · 按实际吃的估算</p><h2>记录实际摄入</h2><p>只记录这一餐真正吃下去的食物。动刻会按你选的主餐和额外食物重新估算营养，不会把配餐计划自动当作已经吃下。</p></div>' +
+        '</header>' +
+        '<div class="intake-body">' +
+          '<section class="intake-form-card" aria-label="实际主餐">' +
+            '<div class="sheet-section-head"><h3>1 · 实际主餐</h3><span>菜品库 27 道，按实际选择</span></div>' +
+            '<label class="field-label" for="intake-dish">这一餐实际吃的主餐</label>' +
+            '<div class="intake-select-wrap"><select id="intake-dish" name="intake-dish">' + intakeDishOptions(selectedDish) + '</select>' + icon('chevronRight', 16) + '</div>' +
+            '<p class="field-help">如果吃的是菜库以外的食物，可以把主餐选为“未吃主餐”，再用下面 18 种常见食物补充。</p>' +
+            '<div class="intake-servings-line">' +
+              '<div><label class="field-label" for="intake-servings">实际份量</label><small>菜品基础一份为 1 份，可填 0.25 的倍数</small></div>' +
+              '<div class="intake-stepper intake-stepper--servings">' +
+                '<button type="button" class="intake-step" data-action="intake-step" data-target="servings" data-delta="-0.25" aria-label="减少主餐份量">−</button>' +
+                '<input id="intake-servings" name="intake-servings" type="number" inputmode="decimal" min="0" max="4" step="0.25" value="' + servings + '" aria-label="实际主餐份数">' +
+                '<span class="intake-stepper-unit">份</span>' +
+                '<button type="button" class="intake-step" data-action="intake-step" data-target="servings" data-delta="0.25" aria-label="增加主餐份量">+</button>' +
+              '</div>' +
+            '</div>' +
+          '</section>' +
+          '<section class="intake-form-card" aria-label="额外食物">' +
+            '<div class="sheet-section-head"><h3>2 · 额外食物</h3><span>可选 · 按常见份量填写</span></div>' +
+            '<div class="intake-food-groups">' + intakeFoodGroupsHTML(extras) + '</div>' +
+            '<p class="field-help">半碗米饭填 0.5，一个鸡蛋填 1，一杯奶茶填 1；每种食物都可以填 0.25 的倍数。品牌、可食部和做法会影响实际数值。</p>' +
+          '</section>' +
+          '<div class="intake-live" aria-live="polite">' +
+            '<div class="intake-live-head">' +
+              '<div><small>按当前选择估算</small><b><span id="intake-live-kcal">' + (initialCalc ? fmtInt(initialCalc.totals.kcal) : '0') + '</span><em>千卡</em></b></div>' +
+              '<span class="intake-live-flag" id="intake-live-flag">' + (initialCalc ? '已选择食物' : '等待选择') + '</span>' +
+            '</div>' +
+            '<p class="intake-live-macros" id="intake-live-macros">' + macroText + '</p>' +
+            '<p class="intake-live-items" id="intake-live-items">' + (initialCalc ? esc(initialCalc.summary) : '选择实际吃的主餐，或填写额外食物份数；动刻只按你填写的内容计算。') + '</p>' +
+          '</div>' +
+          '<div class="nut-method-note intake-method-note">' + icon('info', 15) + '<p>实际摄入只统计你主动记录的食物，未记录的餐次不会按“没吃”处理。数值是按常见份量估算的一般性参考，不构成医疗或临床营养建议；如对食物过敏或不耐受，请以实际食材和标签为准。</p></div>' +
+        '</div>' +
+      '</div>' +
+      '<footer class="sheet-actions">' +
+        (norm
+          ? '<button type="button" class="btn btn-ghost sheet-secondary" data-action="intake-clear" data-meal="' + esc(mealKey) + '">' + icon('trash', 15) + '清除记录</button>'
+          : '<button type="button" class="btn btn-ghost sheet-secondary" data-action="close-sheet">取消</button>') +
+        '<button type="submit" class="btn btn-dark btn-flex">' + icon('check', 17) + (norm ? '保存修改' : '保存实际摄入') + '</button>' +
+      '</footer>';
+  }
+
+  function readIntakeForm(form) {
+    if (!form) return null;
+    var dishEl = form.querySelector('#intake-dish');
+    var servingsEl = form.querySelector('#intake-servings');
+    var extras = {};
+    Array.prototype.forEach.call(form.querySelectorAll('input[name="intake-extra"]'), function (input) {
+      var qty = Number(input.value);
+      if (isFinite(qty) && qty > 0) extras[input.dataset.food] = qty;
+    });
+    return {
+      mainDishId: dishEl ? dishEl.value : 'none',
+      servings: Number(servingsEl ? servingsEl.value : 0),
+      extras: extras
+    };
+  }
+
+  function updateIntakePreview() {
+    var form = $('.sheet--intake');
+    if (!form) return;
+    var raw = readIntakeForm(form);
+    var calc = raw ? E.calculateIntake(raw) : null;
+    var kcalEl = form.querySelector('#intake-live-kcal');
+    var macrosEl = form.querySelector('#intake-live-macros');
+    var itemsEl = form.querySelector('#intake-live-items');
+    var flagEl = form.querySelector('#intake-live-flag');
+    if (kcalEl) kcalEl.textContent = calc ? fmtInt(calc.totals.kcal) : '0';
+    if (macrosEl) {
+      macrosEl.textContent = calc
+        ? '蛋白质 ' + fmtMacro(calc.totals.protein) + ' g · 碳水 ' + fmtMacro(calc.totals.carbs) + ' g · 脂肪 ' + fmtMacro(calc.totals.fat) + ' g · 纤维 ' + fmtMacro(calc.totals.fiber) + ' g'
+        : '蛋白质 0 g · 碳水 0 g · 脂肪 0 g · 纤维 0 g';
+    }
+    if (itemsEl) itemsEl.textContent = calc ? calc.summary : '选择实际吃的主餐，或填写额外食物份数；动刻只按你填写的内容计算。';
+    if (flagEl) flagEl.textContent = calc ? '已选择食物' : '等待选择';
+    var live = form.querySelector('.intake-live');
+    if (live) live.classList.toggle('has-value', !!calc);
+  }
+
+  /* ------------------------------------------------------------------ *
    *  轻提示与底部弹层
    * ------------------------------------------------------------------ */
   function showToast(message, ico) {
@@ -1601,7 +2165,8 @@
 
   function closeSheet() {
     if (!ui.sheets.length) return;
-    ui.sheets.pop();
+    var closed = ui.sheets.pop();
+    if (closed && closed.type === 'weather') ui.weatherQuery = '';
     renderSheets();
     if (!ui.sheets.length) {
       var trigger = ui.sheetTrigger;
@@ -1622,6 +2187,8 @@
     if (sheet.type === 'dish') return '菜品详情：' + sheet.data.meal.dish.name;
     if (sheet.type === 'nutrition') return '调整配餐目标';
     if (sheet.type === 'sleep') return '睡眠质量';
+    if (sheet.type === 'weather') return '城市与天气';
+    if (sheet.type === 'intake') return '记录' + ((D.MEAL_META[sheet.data.meal] && D.MEAL_META[sheet.data.meal].label) || '') + '实际摄入';
     if (sheet.type === 'quit') return '结束训练确认';
     if (sheet.type === 'complete') return '训练完成';
     return '详情';
@@ -1630,11 +2197,12 @@
   function renderSheets() {
     if (!sheetRoot) return;
     sheetRoot.innerHTML = ui.sheets.map(function (sheet, index) {
-      var isForm = sheet.type === 'weight' || sheet.type === 'nutrition' || sheet.type === 'sleep';
+      var isForm = sheet.type === 'weight' || sheet.type === 'nutrition' || sheet.type === 'sleep' || sheet.type === 'intake';
       var tag = isForm ? 'form' : 'section';
       var formAttrs = sheet.type === 'weight' ? ' data-form="weight" novalidate'
         : sheet.type === 'nutrition' ? ' data-form="nutrition" novalidate'
-        : sheet.type === 'sleep' ? ' data-form="sleep" novalidate' : '';
+        : sheet.type === 'sleep' ? ' data-form="sleep" novalidate'
+        : sheet.type === 'intake' ? ' data-form="intake" data-meal="' + esc(sheet.data.meal) + '" novalidate' : '';
       return '<div class="sheet-layer" style="z-index:' + (60 + index) + '">' +
         '<div class="sheet-backdrop" data-action="close-sheet"></div>' +
         '<' + tag + ' class="sheet sheet--' + sheet.type + '" role="dialog" aria-modal="true" aria-label="' + esc(sheetLabel(sheet)) + '" tabindex="-1"' + formAttrs + '>' +
@@ -1656,7 +2224,7 @@
     if (sheet.type === 'weight') return weightSheetHTML();
     if (sheet.type === 'confirm-reset') return confirmSheetHTML({
       kicker: 'RESET DEMO DATA', title: '恢复体验数据？',
-      body: '这会清除你调整过的健身偏好、新增的训练、体重与睡眠记录，并恢复为初始体验档案。此操作无法撤销。',
+      body: '这会清除你调整过的健身偏好、新增的训练、体重、睡眠、实际摄入与城市天气记录，并恢复为初始体验档案。此操作无法撤销。',
       iconName: 'refresh', confirmLabel: '确认恢复', confirmAction: 'reset-data', cancelLabel: '再想想'
     });
     if (sheet.type === 'quit') return confirmSheetHTML({
@@ -1668,6 +2236,8 @@
     if (sheet.type === 'dish') return dishSheetHTML(sheet.data.meal);
     if (sheet.type === 'nutrition') return nutritionSheetHTML();
     if (sheet.type === 'sleep') return sleepSheetHTML();
+    if (sheet.type === 'weather') return weatherSheetHTML();
+    if (sheet.type === 'intake') return intakeSheetHTML(sheet.data.meal);
     if (sheet.type === 'complete') return completeSheetHTML(sheet.data);
     return '';
   }
@@ -2591,6 +3161,10 @@
    *  跟练中的视频指导：打开即暂停，关闭后按原状态继续
    * ------------------------------------------------------------------ */
   function clearGuide() {
+    var audio = $('#guide-audio');
+    if (audio) {
+      try { audio.pause(); } catch (err) { /* ignore */ }
+    }
     ui.guide = null;
     if (guideRoot) guideRoot.innerHTML = '';
   }
@@ -2648,6 +3222,15 @@
                 '当前浏览器不支持 HTML5 视频播放，请查看下方的文字动作要点。' +
               '</video>' +
             '</div>' +
+            '<div class="guide-audio" data-audio-state="loading">' +
+              '<button type="button" class="guide-audio-toggle" data-action="guide-audio-toggle" aria-label="播放语音讲解" aria-pressed="false">' + icon('play', 20) + '</button>' +
+              '<div class="guide-audio-main">' +
+                '<div class="guide-audio-head"><b>' + icon('sound', 14) + '语音讲解</b><span class="guide-audio-state" id="guide-audio-state" aria-live="polite">正在准备语音…</span></div>' +
+                '<input type="range" class="guide-audio-progress" id="guide-audio-progress" min="0" max="100" step="0.1" value="0" aria-label="语音讲解进度">' +
+                '<div class="guide-audio-foot"><span id="guide-audio-time">00:00 / --:--</span><span>独立旁白 · 不随视频逐帧同步</span></div>' +
+              '</div>' +
+              '<audio id="guide-audio" src="assets/audio/' + encodeURIComponent(ex.id) + '.mp3" preload="auto"></audio>' +
+            '</div>' +
             '<p class="guide-video-note">' + icon('info', 13) + '视频展示动作节奏与大致姿势，手臂位置、器械等细节以文字要点为准；点击视频可全屏观看。</p>' +
           '</header>' +
           '<div class="guide-body">' +
@@ -2686,9 +3269,98 @@
     }
     var ex = Object.assign({ id: ui.guide.exId }, EX[ui.guide.exId]);
     guideRoot.innerHTML = guideSheetHTML(ex);
+    setupGuideAudio();
     var auto = guideRoot.querySelector('[data-autofocus]') || guideRoot.querySelector('.guide-sheet');
     if (auto) {
       try { auto.focus({ preventScroll: true }); } catch (err) { auto.focus(); }
+    }
+  }
+
+  function setGuideAudioUI(state) {
+    var panel = $('.guide-audio');
+    if (!panel) return;
+    var toggle = panel.querySelector('.guide-audio-toggle');
+    var status = panel.querySelector('#guide-audio-state');
+    panel.setAttribute('data-audio-state', state);
+    var labels = {
+      loading: '正在载入语音…',
+      playing: '正在播放语音讲解',
+      paused: '语音已暂停',
+      ended: '讲解结束，可以重播',
+      blocked: '点击播放语音讲解',
+      error: '语音加载失败，请点击重试'
+    };
+    if (status) status.textContent = labels[state] || labels.loading;
+    if (toggle) {
+      var playing = state === 'playing';
+      var ended = state === 'ended';
+      toggle.innerHTML = icon(playing ? 'pause' : ended ? 'refresh' : 'play', 20);
+      toggle.setAttribute('aria-label', playing ? '暂停语音讲解' : ended ? '重播语音讲解' : '播放语音讲解');
+      toggle.setAttribute('aria-pressed', playing ? 'true' : 'false');
+    }
+  }
+
+  function updateGuideAudioProgress() {
+    var panel = $('.guide-audio');
+    if (!panel) return;
+    var audio = panel.querySelector('#guide-audio');
+    var progress = panel.querySelector('#guide-audio-progress');
+    var time = panel.querySelector('#guide-audio-time');
+    if (!audio) return;
+    var duration = isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
+    var current = isFinite(audio.currentTime) ? audio.currentTime : 0;
+    if (progress && document.activeElement !== progress) {
+      progress.value = duration ? String(clamp(current / duration * 100, 0, 100)) : '0';
+    }
+    if (time) time.textContent = formatClock(current) + ' / ' + (duration ? formatClock(duration) : '--:--');
+  }
+
+  function playGuideAudio() {
+    var audio = $('#guide-audio');
+    if (!audio) return;
+    if (audio.ended || (isFinite(audio.duration) && audio.duration > 0 && audio.currentTime >= audio.duration - 0.05)) {
+      try { audio.currentTime = 0; } catch (err) { /* ignore */ }
+    }
+    var promise = null;
+    try { promise = audio.play(); } catch (err) { setGuideAudioUI('error'); return; }
+    if (promise && typeof promise.catch === 'function') {
+      promise.catch(function () {
+        if (audio.error) setGuideAudioUI('error');
+        else setGuideAudioUI('blocked');
+      });
+    }
+  }
+
+  function setupGuideAudio() {
+    var panel = $('.guide-audio');
+    if (!panel) return;
+    var audio = panel.querySelector('#guide-audio');
+    if (!audio) return;
+    setGuideAudioUI('loading');
+    audio.addEventListener('play', function () { setGuideAudioUI('playing'); });
+    audio.addEventListener('playing', function () { setGuideAudioUI('playing'); });
+    audio.addEventListener('pause', function () {
+      if (audio.ended) return;
+      if (panel.getAttribute('data-audio-state') === 'blocked') return;
+      setGuideAudioUI('paused');
+    });
+    audio.addEventListener('ended', function () { setGuideAudioUI('ended'); updateGuideAudioProgress(); });
+    audio.addEventListener('loadedmetadata', updateGuideAudioProgress);
+    audio.addEventListener('durationchange', updateGuideAudioProgress);
+    audio.addEventListener('timeupdate', updateGuideAudioProgress);
+    audio.addEventListener('error', function () { setGuideAudioUI('error'); });
+    updateGuideAudioProgress();
+    playGuideAudio();
+  }
+
+  function toggleGuideAudio() {
+    var audio = $('#guide-audio');
+    if (!audio) return;
+    if (audio.paused) {
+      setGuideAudioUI('loading');
+      playGuideAudio();
+    } else {
+      audio.pause();
     }
   }
 
@@ -2711,6 +3383,7 @@
    * ------------------------------------------------------------------ */
   function clearSheets() {
     ui.sheets = [];
+    ui.weatherQuery = '';
     if (sheetRoot) sheetRoot.innerHTML = '';
     ui.sheetTrigger = null;
   }
@@ -2760,6 +3433,49 @@
     openSheet({ type: 'dish', data: { plan: plan, meal: targetMeal } });
   }
 
+  function openIntakeSheet(mealKey) {
+    if (E.MEAL_KEYS.indexOf(mealKey) < 0) return;
+    openSheet({ type: 'intake', data: { meal: mealKey } });
+  }
+
+  function stepIntakeValue(target) {
+    var form = target.closest ? target.closest('.sheet--intake') : null;
+    if (!form) form = $('.sheet--intake');
+    if (!form) return;
+    var input = null;
+    if (target.dataset.target === 'servings') {
+      input = form.querySelector('#intake-servings');
+    } else if (target.dataset.food) {
+      input = form.querySelector('input[name="intake-extra"][data-food="' + target.dataset.food + '"]');
+    }
+    if (!input) return;
+    var delta = Number(target.dataset.delta) || 0;
+    var min = Number(input.min);
+    var max = Number(input.max);
+    if (!isFinite(min)) min = 0;
+    if (!isFinite(max)) max = 10;
+    var current = Number(input.value);
+    if (!isFinite(current)) current = min;
+    var next = Math.round((current + delta) * 4) / 4;
+    next = clamp(next, min, max);
+    input.value = String(Math.round(next * 100) / 100);
+    updateIntakePreview();
+  }
+
+  function clearIntakeRecord(mealKey) {
+    if (E.MEAL_KEYS.indexOf(mealKey) < 0) return;
+    var key = E.toDateKey(mealDate());
+    var day = state.intakeLogs && state.intakeLogs[key];
+    if (!day || !day[mealKey]) return;
+    delete day[mealKey];
+    if (!Object.keys(day).length) delete state.intakeLogs[key];
+    saveState();
+    closeSheet();
+    refreshView();
+    focusSelector('[data-action="intake-open"][data-meal="' + mealKey + '"]');
+    showToast((D.MEAL_META[mealKey] ? D.MEAL_META[mealKey].label : '') + '实际摄入记录已清除', 'trash');
+  }
+
   function resetExperienceData() {
     stopPlayerTimer();
     state = createDefaultState();
@@ -2780,6 +3496,11 @@
     ui.selectedDate = latestKey;
     ui.showAllHistory = false;
     ui.mealOffset = 0;
+    ui.weatherQuery = '';
+    ui.weatherLoading = false;
+    ui.weatherError = '';
+    ui.weatherRequestId = (Number(ui.weatherRequestId) || 0) + 1;
+    ui.weatherResetScroll = false;
     ui.scroll = { home: 0, plan: 0, meal: 0, records: 0, me: 0 };
     renderTabbar();
     renderView();
@@ -2834,6 +3555,46 @@
         navigate(sleepTab, { top: true });
         break;
       }
+      case 'weather-open':
+        openSheet({ type: 'weather', data: {} });
+        fetchWeather(false);
+        break;
+      case 'weather-refresh':
+        fetchWeather(true);
+        break;
+      case 'weather-city':
+        selectWeatherCity(target.dataset.city || '');
+        break;
+      case 'weather-search-clear':
+        ui.weatherQuery = '';
+        updateWeatherCityList();
+        var weatherSearch = $('#weather-city-search');
+        if (weatherSearch) {
+          weatherSearch.value = '';
+          try { weatherSearch.focus({ preventScroll: true }); } catch (err) { weatherSearch.focus(); }
+        }
+        break;
+      case 'weather-go': {
+        var weatherTab = target.dataset.tab === 'plan' ? 'plan' : 'home';
+        clearSheets();
+        navigate(weatherTab, { top: true });
+        break;
+      }
+      case 'weather-library':
+        clearSheets();
+        ui.planMode = 'library';
+        ui.libraryFilter = 'all';
+        navigate('plan', { top: true });
+        break;
+      case 'intake-open':
+        openIntakeSheet(target.dataset.meal || '');
+        break;
+      case 'intake-step':
+        stepIntakeValue(target);
+        break;
+      case 'intake-clear':
+        clearIntakeRecord(target.dataset.meal || '');
+        break;
       case 'set-plan-mode':
         ui.planMode = target.dataset.mode === 'library' ? 'library' : 'plan';
         ui.scroll.plan = 0;
@@ -3031,6 +3792,9 @@
       case 'guide-close':
         closePlayerGuide();
         break;
+      case 'guide-audio-toggle':
+        toggleGuideAudio();
+        break;
       case 'player-sound': {
         state.settings.sound = !state.settings.sound;
         saveState();
@@ -3075,12 +3839,41 @@
   function onInput(event) {
     var target = event.target;
     if (!target) return;
+    if (target.id === 'weather-city-search') {
+      ui.weatherQuery = target.value;
+      updateWeatherCityList();
+      return;
+    }
+    if (target.id === 'intake-dish' || target.id === 'intake-servings' || target.name === 'intake-extra') {
+      updateIntakePreview();
+      return;
+    }
     if (target.id === 'sleep-hours-input' || target.name === 'sleep-quality') updateSleepPreview();
+  }
+
+  function onChange(event) {
+    var target = event.target;
+    if (!target) return;
+    if (target.id === 'guide-audio-progress') {
+      var audio = $('#guide-audio');
+      if (audio) {
+        var duration = isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
+        var pct = Number(target.value);
+        if (duration > 0 && isFinite(pct)) {
+          try { audio.currentTime = clamp(pct, 0, 100) / 100 * duration; } catch (err) { /* ignore */ }
+        }
+      }
+      updateGuideAudioProgress();
+      return;
+    }
+    if (target.id === 'weather-city-search' || target.id === 'intake-dish' || target.id === 'intake-servings' || target.name === 'intake-extra') {
+      onInput(event);
+    }
   }
 
   function onSubmit(event) {
     var form = event.target;
-    if (!form || (form.dataset.form !== 'weight' && form.dataset.form !== 'nutrition' && form.dataset.form !== 'sleep')) return;
+    if (!form || (form.dataset.form !== 'weight' && form.dataset.form !== 'nutrition' && form.dataset.form !== 'sleep' && form.dataset.form !== 'intake')) return;
     event.preventDefault();
     if (form.dataset.form === 'weight') {
       var input = form.querySelector('#weight-input');
@@ -3136,6 +3929,56 @@
       refreshView();
       focusSelector('[data-action="sleep-open"]');
       showToast('睡眠已记录，今日训练与配餐已同步', 'sleep');
+      return;
+    }
+
+    if (form.dataset.form === 'intake') {
+      var intakeMeal = form.dataset.meal || '';
+      if (E.MEAL_KEYS.indexOf(intakeMeal) < 0) return;
+      var intakeRaw = readIntakeForm(form);
+      if (!intakeRaw) return;
+      var servingsRaw = intakeRaw.servings;
+      if (!isFinite(servingsRaw) || servingsRaw < 0 || servingsRaw > 4) {
+        showToast('主餐份数请填写 0–4 之间的数字', 'info');
+        var servingsInput = form.querySelector('#intake-servings');
+        if (servingsInput) servingsInput.focus();
+        return;
+      }
+      var extraInputs = form.querySelectorAll('input[name="intake-extra"]');
+      for (var ei = 0; ei < extraInputs.length; ei++) {
+        var extraValue = Number(extraInputs[ei].value);
+        if (!isFinite(extraValue) || extraValue < 0 || extraValue > 10) {
+          showToast('额外食物份数请填写 0–10 之间的数字', 'info');
+          extraInputs[ei].focus();
+          return;
+        }
+      }
+      var intakeEntry = E.normalizeIntakeEntry({
+        mainDishId: intakeRaw.mainDishId,
+        servings: servingsRaw,
+        extras: intakeRaw.extras,
+        updatedAt: new Date().toISOString()
+      });
+      if (!intakeEntry) {
+        showToast('请选择实际吃的主餐，或至少填写一种额外食物', 'info');
+        var intakeDishInput = form.querySelector('#intake-dish');
+        if (intakeDishInput) intakeDishInput.focus();
+        return;
+      }
+      var intakeKey = E.toDateKey(mealDate());
+      if (!state.intakeLogs || typeof state.intakeLogs !== 'object') state.intakeLogs = {};
+      var intakeDay = Object.assign({}, state.intakeLogs[intakeKey] || {});
+      intakeDay[intakeMeal] = intakeEntry;
+      state.intakeLogs[intakeKey] = intakeDay;
+      saveState();
+      closeSheet();
+      refreshView();
+      focusSelector('[data-action="intake-open"][data-meal="' + intakeMeal + '"]');
+      var intakeAfter = E.buildIntakeSummary(state.intakeLogs, intakeKey);
+      showToast(intakeAfter.complete
+        ? '三餐实际摄入已齐全，实际营养统计已更新'
+        : (D.MEAL_META[intakeMeal] ? D.MEAL_META[intakeMeal].label : '') + '实际摄入已保存，营养按实际食物重新估算',
+        'check');
       return;
     }
 
@@ -3284,6 +4127,7 @@
 
     document.addEventListener('click', onClick);
     document.addEventListener('input', onInput);
+    document.addEventListener('change', onChange);
     document.addEventListener('submit', onSubmit);
     document.addEventListener('keydown', onKeydown);
     document.addEventListener('visibilitychange', onVisibilityChange);

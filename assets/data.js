@@ -1038,6 +1038,72 @@
 
   var SLEEP_QUALITY_LABELS = ['很差', '一般', '尚可', '不错', '很好'];
 
+  /* 城市坐标用于 Open-Meteo 实时天气；当前为常用城市精选，可按需扩充。 */
+  var CITIES = [
+    { id: 'beijing', name: '北京', region: '华北', lat: 39.9042, lon: 116.4074 },
+    { id: 'tianjin', name: '天津', region: '华北', lat: 39.3434, lon: 117.3616 },
+    { id: 'shijiazhuang', name: '石家庄', region: '华北', lat: 38.0428, lon: 114.5149 },
+    { id: 'taiyuan', name: '太原', region: '华北', lat: 37.8706, lon: 112.5489 },
+    { id: 'hohhot', name: '呼和浩特', region: '华北', lat: 40.8424, lon: 111.7490 },
+    { id: 'shenyang', name: '沈阳', region: '东北', lat: 41.8057, lon: 123.4315 },
+    { id: 'dalian', name: '大连', region: '东北', lat: 38.9140, lon: 121.6147 },
+    { id: 'changchun', name: '长春', region: '东北', lat: 43.8171, lon: 125.3235 },
+    { id: 'harbin', name: '哈尔滨', region: '东北', lat: 45.8038, lon: 126.5349 },
+    { id: 'shanghai', name: '上海', region: '华东', lat: 31.2304, lon: 121.4737 },
+    { id: 'nanjing', name: '南京', region: '华东', lat: 32.0603, lon: 118.7969 },
+    { id: 'suzhou', name: '苏州', region: '华东', lat: 31.2989, lon: 120.5853 },
+    { id: 'hangzhou', name: '杭州', region: '华东', lat: 30.2741, lon: 120.1551 },
+    { id: 'hefei', name: '合肥', region: '华东', lat: 31.8206, lon: 117.2272 },
+    { id: 'fuzhou', name: '福州', region: '华东', lat: 26.0745, lon: 119.2965 },
+    { id: 'xiamen', name: '厦门', region: '华东', lat: 24.4798, lon: 118.0894 },
+    { id: 'nanchang', name: '南昌', region: '华东', lat: 28.6820, lon: 115.8579 },
+    { id: 'jinan', name: '济南', region: '华东', lat: 36.6512, lon: 117.1201 },
+    { id: 'qingdao', name: '青岛', region: '华东', lat: 36.0671, lon: 120.3826 },
+    { id: 'zhengzhou', name: '郑州', region: '华中', lat: 34.7466, lon: 113.6253 },
+    { id: 'wuhan', name: '武汉', region: '华中', lat: 30.5928, lon: 114.3055 },
+    { id: 'changsha', name: '长沙', region: '华中', lat: 28.2282, lon: 112.9388 },
+    { id: 'guangzhou', name: '广州', region: '华南', lat: 23.1291, lon: 113.2644 },
+    { id: 'shenzhen', name: '深圳', region: '华南', lat: 22.5431, lon: 114.0579 },
+    { id: 'nanning', name: '南宁', region: '华南', lat: 22.8170, lon: 108.3665 },
+    { id: 'haikou', name: '海口', region: '华南', lat: 20.0440, lon: 110.1999 },
+    { id: 'sanya', name: '三亚', region: '华南', lat: 18.2528, lon: 109.5119 },
+    { id: 'chongqing', name: '重庆', region: '西南', lat: 29.5630, lon: 106.5516 },
+    { id: 'chengdu', name: '成都', region: '西南', lat: 30.5728, lon: 104.0668 },
+    { id: 'guiyang', name: '贵阳', region: '西南', lat: 26.6470, lon: 106.6302 },
+    { id: 'kunming', name: '昆明', region: '西南', lat: 25.0389, lon: 102.7183 },
+    { id: 'lhasa', name: '拉萨', region: '西南', lat: 29.6520, lon: 91.1721 },
+    { id: 'xian', name: '西安', region: '西北', lat: 34.3416, lon: 108.9398 },
+    { id: 'lanzhou', name: '兰州', region: '西北', lat: 36.0611, lon: 103.8343 },
+    { id: 'xining', name: '西宁', region: '西北', lat: 36.6171, lon: 101.7782 },
+    { id: 'yinchuan', name: '银川', region: '西北', lat: 38.4872, lon: 106.2309 },
+    { id: 'urumqi', name: '乌鲁木齐', region: '西北', lat: 43.8256, lon: 87.6168 },
+    { id: 'hongkong', name: '香港', region: '港澳台', lat: 22.3193, lon: 114.1694 },
+    { id: 'macau', name: '澳门', region: '港澳台', lat: 22.1987, lon: 113.5439 },
+    { id: 'taipei', name: '台北', region: '港澳台', lat: 25.0330, lon: 121.5654 }
+  ];
+
+  /* 实际摄入的快速估算食物库，每项代表一份常见份量。 */
+  var QUICK_FOODS = [
+    { id: 'rice', name: '米饭', group: '主食', serving: '1 碗（约 150g）', kcal: 195, protein: 4.3, carbs: 43, fat: 0.5, fiber: 0.6 },
+    { id: 'mixed_rice', name: '杂粮饭', group: '主食', serving: '1 碗（约 150g）', kcal: 180, protein: 5, carbs: 38, fat: 1, fiber: 3 },
+    { id: 'bread', name: '全麦面包', group: '主食', serving: '1 片（约 35g）', kcal: 90, protein: 4, carbs: 16, fat: 1.5, fiber: 2 },
+    { id: 'sweet_potato', name: '红薯或玉米', group: '主食', serving: '1 份（约 150g）', kcal: 140, protein: 2.5, carbs: 32, fat: 0.4, fiber: 3.5 },
+    { id: 'egg', name: '鸡蛋', group: '蛋白与豆奶', serving: '1 个', kcal: 78, protein: 6.3, carbs: 0.6, fat: 5.3, fiber: 0 },
+    { id: 'soy_milk', name: '无糖豆浆', group: '蛋白与豆奶', serving: '1 杯（250ml）', kcal: 80, protein: 8, carbs: 4, fat: 4, fiber: 1 },
+    { id: 'milk', name: '牛奶', group: '蛋白与豆奶', serving: '1 杯（250ml）', kcal: 120, protein: 8, carbs: 12, fat: 5, fiber: 0 },
+    { id: 'yogurt', name: '无糖酸奶', group: '蛋白与豆奶', serving: '1 杯（约 150g）', kcal: 110, protein: 6, carbs: 10, fat: 4, fiber: 0 },
+    { id: 'chicken', name: '鸡胸肉', group: '蛋白与豆奶', serving: '1 份（约 100g）', kcal: 165, protein: 31, carbs: 0, fat: 3.6, fiber: 0 },
+    { id: 'tofu', name: '豆腐', group: '蛋白与豆奶', serving: '1 份（约 150g）', kcal: 120, protein: 13, carbs: 3, fat: 6.5, fiber: 1 },
+    { id: 'meat_fish', name: '瘦肉或鱼虾', group: '蛋白与豆奶', serving: '1 份（约 100g）', kcal: 130, protein: 21, carbs: 0, fat: 4.5, fiber: 0 },
+    { id: 'vegetables', name: '蔬菜', group: '蔬果', serving: '1 份（约 200g）', kcal: 60, protein: 4, carbs: 10, fat: 0.6, fiber: 4 },
+    { id: 'fruit', name: '水果', group: '蔬果', serving: '1 份（约 150g）', kcal: 85, protein: 1, carbs: 21, fat: 0.3, fiber: 3 },
+    { id: 'nuts', name: '坚果', group: '蔬果', serving: '1 小把（约 15g）', kcal: 90, protein: 3, carbs: 3, fat: 8, fiber: 1.5 },
+    { id: 'milk_tea', name: '奶茶', group: '饮品与零食', serving: '1 杯（500ml）', kcal: 350, protein: 5, carbs: 55, fat: 12, fiber: 0 },
+    { id: 'soft_drink', name: '含糖饮料', group: '饮品与零食', serving: '1 罐（330ml）', kcal: 140, protein: 0, carbs: 35, fat: 0, fiber: 0 },
+    { id: 'fried_snack', name: '油炸食品或零食', group: '饮品与零食', serving: '1 份', kcal: 280, protein: 8, carbs: 25, fat: 16, fiber: 1 },
+    { id: 'alcohol', name: '酒精饮料', group: '饮品与零食', serving: '1 份（啤酒 330ml）', kcal: 140, protein: 1.5, carbs: 11, fat: 0, fiber: 0 }
+  ];
+
   var TIPS = [
     { tag: '吃动平衡', icon: 'drop', title: '训练后 30–60 分钟内，补一份碳水 + 优质蛋白', body: '比如一根香蕉配一杯无糖酸奶。及时补充能量，能让下一次训练状态更好。' },
     { tag: '恢复力', icon: 'moon', title: '睡眠，是最便宜的恢复手段', body: '今晚试着比平时早睡 30 分钟。肌肉是在休息时变强的，不是在训练时。' },
@@ -1063,6 +1129,8 @@
     ACTIVITY_META: ACTIVITY_META,
     SLEEP_FACTORS: SLEEP_FACTORS,
     SLEEP_QUALITY_LABELS: SLEEP_QUALITY_LABELS,
+    CITIES: CITIES,
+    QUICK_FOODS: QUICK_FOODS,
     TIPS: TIPS
   };
 })(typeof window !== 'undefined' ? window : globalThis);

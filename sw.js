@@ -1,7 +1,7 @@
 /* 动刻 DONGKE · Service Worker
  * 对应用外壳采用网络优先、缓存兜底策略：在线时总能拿到最新版本，离线时仍可打开与训练。
  */
-const CACHE_NAME = 'dongke-shell-v1.3.0';
+const CACHE_NAME = 'dongke-shell-v1.4.0';
 const VIDEO_IDS = [
   'arm_swings', 'band_row', 'band_walk', 'bird_dog', 'bodyweight_squat', 'burpee', 'cat_cow', 'chest_opener',
   'child_pose', 'cobra', 'dead_bug', 'down_dog', 'dumbbell_deadlift', 'dumbbell_fly', 'dumbbell_press', 'dumbbell_row',
@@ -25,6 +25,7 @@ const MEDIA_FILES = VIDEO_IDS.reduce((files, id) => {
   files.push('./assets/videos/' + id + '.mp4', './assets/videos/posters/' + id + '.jpg');
   return files;
 }, []);
+const AUDIO_FILES = VIDEO_IDS.map((id) => './assets/audio/' + id + '.mp3');
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -32,6 +33,8 @@ self.addEventListener('install', (event) => {
       .then((cache) => cache.addAll(SHELL_FILES))
       .then(() => caches.open(CACHE_NAME))
       .then((cache) => cache.addAll(MEDIA_FILES).catch(() => {}))
+      .then(() => caches.open(CACHE_NAME))
+      .then((cache) => cache.addAll(AUDIO_FILES).catch(() => {}))
       .then(() => self.skipWaiting())
   );
 });
@@ -53,7 +56,7 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     fetch(request)
       .then((response) => {
-        if (response && response.ok) {
+        if (response && response.status === 200 && !request.headers.has('range')) {
           const copy = response.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => {});
         }

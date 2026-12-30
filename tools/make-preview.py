@@ -65,7 +65,7 @@ draw.text((172, 72), "动刻", font=font(FONT_BOLD, 36), fill=(250, 247, 238, 25
 draw.text((174, 118), "DONGKE FITNESS", font=font(FONT_NUM, 16), fill=CREAM + (130,))
 
 # 推荐徽章
-badge_text = "训练 · 配餐 · 睡眠"
+badge_text = "训练 · 配餐 · 睡眠 · 天气"
 badge_font = font(FONT_BOLD, 20)
 bbox = draw.textbbox((0, 0), badge_text, font=badge_font)
 bw = bbox[2] - bbox[0] + 58
@@ -81,15 +81,15 @@ draw.text((82, 304), "动在此刻，", font=font(FONT_BOLD, 88), fill=(252, 250
 draw.text((82, 414), "练得刚刚好。", font=font(FONT_BOLD, 88), fill=LIME + (255,))
 draw.rounded_rectangle((88, 527, 542, 533), radius=3, fill=LIME + (82,))
 
-lead_font = font(FONT_REG, 26)
-for i, line in enumerate(["不用纠结今天练什么、三餐怎么吃。", "告诉我们你的目标、时间与场地，", "动刻每天排好训练、三餐，也照顾你的睡眠。"]):
-    draw.text((88, 572 + i * 45), line, font=lead_font, fill=CREAM + (172,))
+lead_font = font(FONT_REG, 24)
+for i, line in enumerate(["不用纠结今天练什么、三餐怎么吃。", "告诉我们目标、时间与场地，动刻排好训练、", "配餐、睡眠与天气；实际摄入按真实食物估算。"]):
+    draw.text((88, 574 + i * 43), line, font=lead_font, fill=CREAM + (172,))
 
 # 三条产品能力
 features = [
     ("01", "每天不重样", "目标、水平、场地与恢复状态共同参与推荐"),
-    ("02", "跟着视频练", "46 个动作视频，热身、组间休息与拉伸自动计时"),
-    ("03", "练吃睡都有数", "训练日历、睡眠联动、体重趋势与每日科学配餐"),
+    ("02", "跟着视频练", "46 个动作视频与本地语音讲解，热身、休息自动计时"),
+    ("03", "吃睡与天气都有数", "实际摄入、实时天气、睡眠联动与每日科学配餐"),
 ]
 for i, (num, title, desc) in enumerate(features):
     y = 720 + i * 74
@@ -99,17 +99,17 @@ for i, (num, title, desc) in enumerate(features):
     draw.text((132, y + 30), desc, font=font(FONT_REG, 17), fill=CREAM + (126,))
 
 # 数据
-for i, (num, label) in enumerate([("46", "动作视频"), ("27", "配餐菜谱"), ("0", "第三方依赖")]):
-    x = 88 + i * 160
+for i, (num, label) in enumerate([("46", "动作与语音讲解"), ("27", "配餐菜谱"), ("40", "城市实时天气"), ("0", "第三方依赖")]):
+    x = 88 + i * 138
     draw.text((x, 948), num, font=font(FONT_NUM, 42), fill=(250, 247, 238, 255))
     draw.text((x, 1001), label, font=font(FONT_REG, 17), fill=CREAM + (125,))
 
 # 四张手机截图
 order = [
-    ("mobile-home.png", "首页"),
-    ("mobile-sleep.png", "睡眠质量"),
-    ("mobile-meal.png", "科学配餐"),
-    ("mobile-player.png", "跟练计时"),
+    ("mobile-home.png", "首页 · 天气联动"),
+    ("mobile-weather.png", "城市实时天气"),
+    ("mobile-meal-2.png", "实际摄入"),
+    ("mobile-action-guide.png", "视频与语音"),
 ]
 pw, ph, gap, start_x, phone_y = 292, 632, 26, 632, 204
 for i, (filename, label) in enumerate(order):
@@ -133,7 +133,7 @@ for i, (filename, label) in enumerate(order):
     draw.text((x + 38, phone_y + ph + 24), label, font=font(FONT_BOLD, 21), fill=CREAM + (190,))
 
 draw = ImageDraw.Draw(canvas)
-draw.text((W - 86, H - 52), "动刻 DONGKE  ·  让每一次训练、每一餐和每一晚都刚刚好", font=font(FONT_REG, 18), fill=CREAM + (105,), anchor="ra")
+draw.text((W - 86, H - 52), "动刻 DONGKE  ·  让每一次训练、每一餐、每一晚和每一次出门都刚刚好", font=font(FONT_REG, 18), fill=CREAM + (105,), anchor="ra")
 out = SHOTS / "preview.png"
 canvas.convert("RGB").save(out, optimize=True)
 print("saved", out)
