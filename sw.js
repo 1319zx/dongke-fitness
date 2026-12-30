@@ -27,14 +27,38 @@ const MEDIA_FILES = VIDEO_IDS.reduce((files, id) => {
 }, []);
 const AUDIO_FILES = VIDEO_IDS.map((id) => './assets/audio/' + id + '.mp3');
 
+/* 小批量逐文件预缓存：单个文件失败不会让整批（尤其是 46 段语音）全部落空。
+ * 每批最多 8 个并发请求，失败的文件在队列末尾重试一次。 */
+async function precacheFiles(cache, files, label) {
+  const batchSize = 8;
+  const failed = [];
+  for (let i = 0; i < files.length; i += batchSize) {
+    const batch = files.slice(i, i + batchSize);
+    const results = await Promise.allSettled(batch.map((file) => cache.add(file)));
+    results.forEach((result, index) => {
+      if (result.status === 'rejected') failed.push(batch[index]);
+    });
+  }
+  if (failed.length) {
+    const retry = await Promise.allSettled(failed.map((file) => cache.add(file)));
+    const stillFailed = [];
+    retry.forEach((result, index) => {
+      if (result.status === 'rejected') stillFailed.push(failed[index]);
+    });
+    if (stillFailed.length) {
+      console.warn('[dongke sw] 仍有 ' + stillFailed.length + ' 个 ' + label + ' 文件未能预缓存，将在实际播放 / 观看时按需缓存');
+    }
+  }
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME)
-      .then((cache) => cache.addAll(SHELL_FILES))
-      .then(() => caches.open(CACHE_NAME))
-      .then((cache) => cache.addAll(MEDIA_FILES).catch(() => {}))
-      .then(() => caches.open(CACHE_NAME))
-      .then((cache) => cache.addAll(AUDIO_FILES).catch(() => {}))
+      .then(async (cache) => {
+        await cache.addAll(SHELL_FILES);
+        await precacheFiles(cache, MEDIA_FILES, '视频 / 海报');
+        await precacheFiles(cache, AUDIO_FILES, '语音');
+      })
       .then(() => self.skipWaiting())
   );
 });
@@ -46,6 +70,20 @@ self.addEventListener('activate', (event) => {
       .then(() => self.clients.claim())
   );
 });
+
+/* 若某段音频 / 视频在安装阶段未成功预缓存，首次以 Range 请求播放时，
+ * 后台补抓一份完整文件存入缓存，后续离线也能直接使用。 */
+async function cacheFullMedia(request) {
+  try {
+    const cache = await caches.open(CACHE_NAME);
+    const fullRequest = new Request(request.url, { method: 'GET' });
+    if (await cache.match(fullRequest)) return;
+    const full = await fetch(fullRequest);
+    if (full && full.status === 200) await cache.put(fullRequest, full);
+  } catch (err) {
+    /* 离线或网络波动时忽略，不影响当前播放尝试 */
+  }
+}
 
 self.addEventListener('fetch', (event) => {
   const request = event.request;
@@ -59,6 +97,9 @@ self.addEventListener('fetch', (event) => {
         if (response && response.status === 200 && !request.headers.has('range')) {
           const copy = response.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => {});
+        }
+        if (response && response.status === 206 && request.headers.has('range') && /\/assets\/(audio|videos)\//.test(url.pathname)) {
+          event.waitUntil(cacheFullMedia(request));
         }
         return response;
       })

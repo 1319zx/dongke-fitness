@@ -474,7 +474,7 @@ const audioFiles = fs.existsSync(path.join(root, 'assets', 'audio'))
   ? fs.readdirSync(path.join(root, 'assets', 'audio')).filter((name) => name.endsWith('.mp3'))
   : [];
 check('语音讲解文件与动作库一一对应', audioFiles.length === exerciseIds.length && exerciseIds.every((id) => audioFiles.includes(id + '.mp3')), `${audioFiles.length} vs ${exerciseIds.length}`);
-check('Service Worker 预缓存全部语音讲解', sw.includes('AUDIO_FILES') && sw.includes("'./assets/audio/' + id + '.mp3'") && sw.includes('cache.addAll(AUDIO_FILES)'));
+check('Service Worker 预缓存全部语音讲解并支持失败重试', sw.includes('AUDIO_FILES') && sw.includes("'./assets/audio/' + id + '.mp3'") && /precacheFiles\(cache,\s*AUDIO_FILES/.test(sw) && /precacheFiles\(cache,\s*MEDIA_FILES/.test(sw) && sw.includes("result.status === 'rejected'") && sw.includes('cacheFullMedia'));
 check('应用包含 Open-Meteo 实时天气接口与来源声明', appJs.includes('api.open-meteo.com') && appJs.includes('Open-Meteo') && appJs.includes('current=temperature_2m') && appJs.includes('precipitation_probability_max') && appJs.includes('timezone=auto'));
 check('城市天气请求携带所选城市的经纬度', appJs.includes("encodeURIComponent(city.lat)") && appJs.includes("encodeURIComponent(city.lon)") && appJs.includes('function weatherApiUrl'));
 const packageMeta = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
