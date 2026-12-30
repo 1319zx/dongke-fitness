@@ -342,7 +342,7 @@ https://api.open-meteo.com/v1/forecast
 - 视频由 [tools/generate-exercise-videos.py](tools/generate-exercise-videos.py) 使用 FFmpeg 与 Pillow 合成：每个动作取两张示范帧，加入淡入淡出、步骤字幕、进度条与项目品牌标识，输出静音循环 MP4；需要重新生成时请按脚本内的 `VIDEO_MAP`、路径说明与 FFmpeg 环境要求操作。用于生成的临时数据集、原始帧与 FFmpeg 二进制不随应用发布。
 - 数据集无法完全对应本项目全部动作，部分项目采用了名称或动作模式相近的示范帧（例如跪姿俯卧撑使用 Incline Push-Up、活力出拳使用 Heavy Bag Thrust、下犬式使用 Pyramid、鸟狗式使用 Superman 等），并在画面底部和指导层标注「示范视频为节奏示意」。因此视频用于展示动作节奏与大致姿势，不应被当作连续实拍、完整真人课程或医疗级动作示范；具体姿势、幅度与器械以指导层的文字要点和专业指导为准。
 - `assets/audio/` 下包含 46 段中文语音讲解（`assets/audio/{exerciseId}.mp3`），每段约 25–35 秒，共约 5.8 MB。旁白文本由 [tools/export-exercises.mjs](tools/export-exercises.mjs) 从动作库导出，再由 [tools/generate-exercise-narration.ps1](tools/generate-exercise-narration.ps1) 调用本机 Windows 中文语音 `Microsoft Huihui Desktop` 合成 WAV，并用 FFmpeg 压成 32 kbps、单声道、22.05 kHz MP3。生成脚本需要本机已安装该中文语音与 FFmpeg；临时 WAV 与 FFmpeg 二进制不随应用发布。旁白为机器语音合成，不是真人教练录音，也未做逐帧口型或动作同步；读音可能存在机械感或个别不自然之处。
-- 应用中的视频、海报和语音均为本地静态文件，不依赖外部视频 URL 或运行时 TTS 服务。`sw.js` 会在安装时预缓存全部视频、海报与语音（合计约 11.5 MB），首次安装可能比只缓存界面资源多花几秒；安装完成后断网也可打开完整指导、播放并拖动语音进度。`server.mjs` 支持单段 HTTP Range，本地预览也能拖动音视频进度；GitHub Pages 等静态托管原生支持 Range。
+- 应用中的视频、海报和语音均为本地静态文件，不依赖外部视频 URL 或运行时 TTS 服务。`sw.js` 会在安装时按小批量（每批 8 个）逐文件预缓存全部视频、海报与语音（共 147 个缓存项，约 11.5 MB），个别文件失败会自动重试；若预缓存仍有遗漏，首次播放时的 Range 请求会在后台补抓完整文件。首次安装会比只缓存界面资源多花一些时间（网络较慢时可能需要十几秒到半分钟），请保持联网直到安装完成；安装完成后断网也可打开完整指导、播放并拖动语音进度。`server.mjs` 支持单段 HTTP Range，本地预览也能拖动音视频进度；GitHub Pages 等静态托管原生支持 Range。
 
 ---
 
