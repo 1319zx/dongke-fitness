@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>动刻 DONGKE · 健身推荐小程序</title>
+  <meta name="description" content="动刻 DONGKE 是一款根据你的目标、水平、时间与场地，每天推荐刚刚好的训练的健身小程序。">
+  <meta name="theme-color" content="#10251E">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="动刻">
+  <link rel="manifest" href="assets/manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="192x192" href="assets/icons/icon-192.png">
+  <link rel="apple-touch-icon" href="assets/icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="assets/styles.css">
+</head>
+<body>
+  <div class="bg-decor" aria-hidden="true">
+    <span class="bg-glow bg-glow--one"></span>
+    <span class="bg-glow bg-glow--two"></span>
+    <span class="bg-grid"></span>
+  </div>
+
+  <main class="stage">
+    <section class="side-panel" aria-label="动刻 DONGKE 品牌介绍">
+      <div class="side-top">
+        <div class="brand brand--side">
+          <svg class="brand-svg" viewBox="0 0 40 40" aria-hidden="true">
+            <rect width="40" height="40" rx="12" fill="#D7F76B"/>
+            <path d="M12 11h8c6 0 10 3.6 10 9s-4 9-10 9h-8z" fill="none" stroke="#10251E" stroke-width="3.6" stroke-linejoin="round"/>
+            <path d="m19.5 16 5.5 4-5.5 4z" fill="#10251E"/>
+          </svg>
+          <div class="brand-copy">
+            <strong>动刻</strong>
+            <span>DONGKE FITNESS</span>
+          </div>
+        </div>
+        <span class="side-badge"><i></i>个性化训练推荐</span>
+      </div>
+
+      <div class="side-copy">
+        <p class="side-eyebrow">MOVE NOW · TRAIN SMART</p>
+        <h1>动在此刻，<br><span>练得刚刚好。</span></h1>
+        <p class="side-lead">不用再纠结今天练什么。<br>告诉我们你的目标、时间与场地，<br>动刻每天为你排好一节刚刚好的训练。</p>
+      </div>
+
+      <ul class="side-points">
+        <li>
+          <span class="side-index">01</span>
+          <div><b>每天不重样</b><p>结合目标、水平与昨日训练，动态调整今天的强度。</p></div>
+        </li>
+        <li>
+          <span class="side-index">02</span>
+          <div><b>跟着节奏练</b><p>分步动作指导、组间休息和计时，打开就能开始。</p></div>
+        </li>
+        <li>
+          <span class="side-index">03</span>
+          <div><b>看得见的进步</b><p>训练日历、消耗趋势与体重变化，每一次都算数。</p></div>
+        </li>
+      </ul>
+
+      <div class="side-footer">
+        <div class="side-metrics">
+          <div><strong>11</strong><span>精选课程</span></div>
+          <div><strong>4</strong><span>训练目标</span></div>
+          <div><strong>0</strong><span>器械也能练</span></div>
+        </div>
+        <p class="side-hint"><span class="hint-line"></span>在右侧小程序里，开始今天的训练</p>
+      </div>
+
+      <div class="side-watermark" aria-hidden="true">MOVE</div>
+      <div class="side-orbit" aria-hidden="true"></div>
+    </section>
+
+    <section class="phone-shell" aria-label="动刻健身小程序预览">
+      <div class="phone-screen">
+        <div class="status-bar" aria-hidden="true">
+          <span id="status-time">9:41</span>
+          <div class="status-icons">
+            <svg viewBox="0 0 18 12" width="17" height="11"><rect x="0" y="8" width="3" height="4" rx="1" fill="currentColor"/><rect x="5" y="6" width="3" height="6" rx="1" fill="currentColor"/><rect x="10" y="3" width="3" height="9" rx="1" fill="currentColor"/><rect x="15" y="0" width="3" height="12" rx="1" fill="currentColor"/></svg>
+            <svg viewBox="0 0 16 12" width="16" height="12"><path d="M8 10.5a1.2 1.2 0 1 0 0 .1M4.6 7.4a4.8 4.8 0 0 1 6.8 0M1.6 4.4a9 9 0 0 1 12.8 0" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+            <svg viewBox="0 0 26 13" width="25" height="12"><rect x="0.7" y="0.7" width="21.6" height="11.6" rx="3.4" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="2.6" y="2.6" width="15.5" height="7.8" rx="1.8" fill="currentColor"/><path d="M24 4.7v3.6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+          </div>
+        </div>
+        <div id="app" class="app">
+          <main id="view" class="view" tabindex="-1"></main>
+          <nav id="tabbar" class="tabbar" aria-label="主导航"></nav>
+          <div id="sheet-root"></div>
+          <div id="onboarding-root"></div>
+          <div id="player-root"></div>
+          <div id="guide-root"></div>
+          <div id="toast-root" class="toast-root" aria-live="polite" aria-atomic="true"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <noscript>
+    <div class="noscript">动刻需要开启 JavaScript 才能生成你的训练推荐，请在浏览器设置中启用后刷新页面。</div>
+  </noscript>
+
+  <script src="assets/data.js"></script>
+  <script src="assets/engine.js"></script>
+  <script src="assets/app.js"></script>
+</body>
+</html>

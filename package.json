@@ -1,0 +1,15 @@
+{
+  "name": "dongke-fitness",
+  "version": "1.2.0",
+  "private": true,
+  "description": "动刻 DONGKE · 个性化健身推荐小程序（纯前端 PWA）",
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "preview": "node server.mjs --open",
+    "test": "node tests/engine.test.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
