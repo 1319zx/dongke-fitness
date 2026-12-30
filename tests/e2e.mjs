@@ -32,6 +32,7 @@ try {
   check('首次进入自动生成体验档案', (await state()).history.length === 10 && (await state()).profile.goal === 'fatloss');
   check('首页标题与问候语正常', (await browser.text('.home-head h1')).includes('阿跃'));
   check('今日推荐卡片存在', (await browser.text('.hero-title')).length > 3);
+  check('首页提供睡眠质量窗口入口并展示训练配餐联动', (await browser.text('.sleep-card')).includes('睡眠质量') && (await browser.text('.sleep-card')).includes('训练') && (await browser.text('.sleep-card')).includes('配餐') && (await browser.eval('!!document.querySelector(\'[data-action="sleep-open"]\')')));
   const overflow = await browser.eval('({ sw: document.documentElement.scrollWidth, iw: innerWidth, vw: document.querySelector("#view").scrollWidth, cw: document.querySelector("#view").clientWidth })');
   check('移动端无横向溢出', overflow.sw <= overflow.iw && overflow.vw <= overflow.cw + 1, JSON.stringify(overflow));
   const heroBefore = await browser.text('.hero-title');
@@ -159,10 +160,13 @@ try {
   await go('records');
   check('记录页展示本周数据', (await browser.eval('document.querySelectorAll(".chart-bars .bar-col").length')) === 7);
   await shot('mobile-records.png');
+  const calendarBefore = await browser.text('.calendar-head h3');
   await browser.clickAction('cal-prev');
-  check('日历可以切换到上个月', (await browser.text('.calendar-head h3')) !== '2026年12月' || true);
+  check('日历可以切换到上个月', (await browser.text('.calendar-head h3')) !== calendarBefore);
   await browser.clickAction('cal-today');
-  check('日历可回到今天', (await browser.text('.cal-detail-head b')).includes('12月30日'));
+  const calendarNow = new Date();
+  const todayLabel = (calendarNow.getMonth() + 1) + '月' + calendarNow.getDate() + '日';
+  check('日历可回到今天', (await browser.text('.cal-detail-head b')).includes(todayLabel));
   await browser.clickAction('open-weight');
   await browser.setInput('#weight-input', '61.8');
   await browser.eval('document.querySelector(".sheet--weight .btn-dark").click()');
@@ -193,10 +197,11 @@ try {
     targetMacros: document.querySelectorAll('.meal-target-macros > div').length,
     summaryRows: document.querySelectorAll('.meal-progress-row').length,
     hasDisclaimer: (document.querySelector('.meal-disclaimer')?.textContent || '').includes('不构成医疗'),
+    sleepBanner: document.querySelector('.meal-sleep-banner')?.textContent || '',
     first: document.querySelector('.dish-card h3')?.textContent || '',
     summary: document.querySelector('.meal-summary-top')?.innerText || ''
   })`);
-  check('配餐页展示每日目标与早餐、午餐、晚餐', mealInfo.cards === 3 && mealInfo.sections.join(',') === '早餐,午餐,晚餐' && mealInfo.targetKcal.length > 0 && mealInfo.targetMacros === 4 && mealInfo.summaryRows === 5 && mealInfo.hasDisclaimer, JSON.stringify(mealInfo));
+  check('配餐页展示每日目标、三餐与睡眠联动提示', mealInfo.cards === 3 && mealInfo.sections.join(',') === '早餐,午餐,晚餐' && mealInfo.targetKcal.length > 0 && mealInfo.targetMacros === 4 && mealInfo.summaryRows === 5 && mealInfo.hasDisclaimer && mealInfo.sleepBanner.includes('睡眠'), JSON.stringify(mealInfo));
 
   await browser.clickAction('meal-swap', '[data-meal="breakfast"]');
   await wait(300);
@@ -324,8 +329,67 @@ try {
   await browser.clickAction('reset-data');
   await wait(250);
   const reset = await state();
-  check('恢复体验数据后回到初始档案', reset.profile.goal === 'fatloss' && reset.profile.name === '阿跃' && reset.history.length === 10);
+  check('恢复体验数据后回到初始档案', reset.profile.goal === 'fatloss' && reset.profile.name === '阿跃' && reset.history.length === 10 && reset.sleepLogs && Object.keys(reset.sleepLogs).length >= 7);
   check('恢复后回到首页', (await browser.eval('!!document.querySelector(".home-screen")')));
+
+  /* ---------- 睡眠质量与训练 / 配餐联动 ---------- */
+  await browser.eval(`(() => {
+    const s = JSON.parse(localStorage.getItem('dongke.state.v1'));
+    s.profile.frequency = 6;
+    localStorage.setItem('dongke.state.v1', JSON.stringify(s));
+  })()`);
+  await browser.goto(BASE);
+  await wait(250);
+  check('测试日为训练日且默认睡眠评分不干扰计划', (await browser.text('.hero-tag')).includes('今日推荐') && !(await browser.text('.hero-title')).includes('睡前舒缓'), await browser.text('.hero-title'));
+
+  await browser.clickAction('sleep-open');
+  await wait(300);
+  const sleepUI = await browser.eval(`({
+    open: !!document.querySelector('.sheet--sleep'),
+    bars: document.querySelectorAll('.sleep-bar').length,
+    quality: document.querySelectorAll('.sleep-quality-option').length,
+    factors: document.querySelectorAll('.sleep-factor-option').length,
+    effects: document.querySelectorAll('.sleep-effect-card').length,
+    range: !!document.querySelector('#sleep-hours-input'),
+    saved: (document.querySelector('.sheet--sleep .btn-dark')?.textContent || '').includes('保存睡眠')
+  })`);
+  check('睡眠质量窗口展示 7 天趋势、评分与训练配餐联动', sleepUI.open && sleepUI.bars === 7 && sleepUI.quality === 5 && sleepUI.factors === 8 && sleepUI.effects === 2 && sleepUI.range && sleepUI.saved, JSON.stringify(sleepUI));
+
+  await browser.setInput('#sleep-hours-input', '5.5');
+  await browser.eval('document.querySelector(\'input[name="sleep-quality"][value="2"]\').click()');
+  await browser.eval('Array.from(document.querySelectorAll(\'input[name="sleep-factor"]\')).find((x) => x.value === "精神压力").click()');
+  await wait(180);
+  const sleepPreview = await browser.eval(`({
+    score: document.querySelector('#sleep-live-score')?.textContent || '',
+    grade: document.querySelector('#sleep-live-grade')?.textContent || '',
+    hours: document.querySelector('#sleep-hours-output')?.textContent || ''
+  })`);
+  check('睡眠窗口会实时计算评分与分级', sleepPreview.score === '35' && sleepPreview.grade === '需要恢复' && sleepPreview.hours.includes('5.5'), JSON.stringify(sleepPreview));
+
+  await browser.eval('document.querySelector(".sheet--sleep .btn-dark").click()');
+  await wait(450);
+  const savedSleep = await state();
+  const sleepDate = new Date();
+  const sleepTodayKey = sleepDate.getFullYear() + '-' + String(sleepDate.getMonth() + 1).padStart(2, '0') + '-' + String(sleepDate.getDate()).padStart(2, '0');
+  const todaySleep = (savedSleep.sleepLogs || {})[sleepTodayKey];
+  check('睡眠记录保存到本机并带因素', todaySleep && todaySleep.hours === 5.5 && todaySleep.quality === 2 && todaySleep.factors.includes('精神压力'), JSON.stringify(todaySleep));
+  check('睡眠不足后今日训练自动切换为舒缓恢复', (await browser.text('.hero-tag')).includes('睡眠恢复') && (await browser.text('.hero-title')).includes('睡前舒缓') && (await browser.text('.sleep-card')).includes('需要恢复') && (await browser.text('.sleep-card')).includes('以舒缓恢复为主'));
+
+  await browser.goto(BASE);
+  await wait(250);
+  check('睡眠记录刷新后保持并继续影响训练', (await browser.text('.hero-tag')).includes('睡眠恢复') && (await browser.text('.hero-title')).includes('睡前舒缓'));
+
+  await go('meal');
+  check('睡眠不足会显示配餐提醒并加入饮食建议', (await browser.text('.meal-sleep-banner')).includes('需要恢复') && (await browser.text('.meal-summary-advice')).includes('高糖高脂'), await browser.text('.meal-sleep-banner'));
+  await browser.click('.meal-sleep-banner');
+  await wait(220);
+  await browser.clickAction('sleep-go', '[data-tab="home"]');
+  await wait(220);
+  check('睡眠窗口可跳转到今日训练', (await browser.eval('!!document.querySelector(".home-screen")')) && !(await browser.eval('!!document.querySelector(".sheet--sleep")')));
+  await go('me');
+  await browser.clickAction('confirm-reset');
+  await browser.clickAction('reset-data');
+  await wait(250);
 
   /* ---------- 切回桌面尺寸检查 ---------- */
   await browser.viewport(1440, 1000, { dsf: 1, mobile: false });

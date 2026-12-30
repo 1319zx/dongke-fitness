@@ -97,6 +97,38 @@ try {
     check(`配餐页三张餐卡与操作按钮适配窄屏 ${w}×${h}`, meal.cards === 3 && meal.buttons === 6 && meal.sections.join(',') === '早餐,午餐,晚餐' && meal.sw <= w && meal.vw <= meal.cw + 1 && meal.cardRightMax <= w + 1 && meal.buttonRightMax <= w + 1 && meal.cardWMin >= w - 50 && meal.targetRight <= w + 1 && meal.settingsRight <= w + 1, JSON.stringify(meal));
   }
 
+  for (const [w, h] of [[320, 700], [390, 844]]) {
+    await browser.viewport(w, h, { dsf: 1, mobile: true });
+    await browser.goto(BASE);
+    await blurActive();
+    const homeSleep = await browser.eval(`(() => {
+      const card = document.querySelector('.sleep-card').getBoundingClientRect();
+      return { left: card.left, right: card.right, sw: document.documentElement.scrollWidth, iw: innerWidth, title: document.querySelector('.sleep-card h3')?.textContent || '' };
+    })()`);
+    check(`首页睡眠卡适配窄屏 ${w}×${h}`, homeSleep.title === '睡眠质量' && homeSleep.left >= -1 && homeSleep.right <= w + 1 && homeSleep.sw <= w, JSON.stringify(homeSleep));
+    await browser.clickAction('sleep-open');
+    await wait(320);
+    const sleepSheet = await browser.eval(`(() => {
+      const sheet = document.querySelector('.sheet--sleep').getBoundingClientRect();
+      const scroll = document.querySelector('.sheet--sleep .sheet-scroll');
+      const save = document.querySelector('.sheet--sleep .btn-dark').getBoundingClientRect();
+      const barRects = Array.from(document.querySelectorAll('.sleep-bar')).map((el) => el.getBoundingClientRect());
+      const qualityRects = Array.from(document.querySelectorAll('.sleep-quality-option')).map((el) => el.getBoundingClientRect());
+      const factorRects = Array.from(document.querySelectorAll('.sleep-factor-option')).map((el) => el.getBoundingClientRect());
+      return {
+        top: sheet.top, left: sheet.left, right: sheet.right,
+        saveRight: save.right, saveBottom: save.bottom,
+        bars: barRects.length, quality: qualityRects.length, factors: factorRects.length,
+        maxRight: Math.max(...barRects.map((r) => r.right), ...qualityRects.map((r) => r.right), ...factorRects.map((r) => r.right)),
+        scrollW: scroll.scrollWidth, clientW: scroll.clientWidth,
+        sw: document.documentElement.scrollWidth, iw: innerWidth
+      };
+    })()`);
+    check(`睡眠质量窗口适配窄屏且保存按钮可见 ${w}×${h}`, sleepSheet.top >= -1 && sleepSheet.left >= -1 && sleepSheet.right <= w + 1 && sleepSheet.saveRight <= w + 1 && sleepSheet.saveBottom <= h + 1 && sleepSheet.bars === 7 && sleepSheet.quality === 5 && sleepSheet.factors === 8 && sleepSheet.maxRight <= w + 1 && sleepSheet.scrollW <= sleepSheet.clientW + 1 && sleepSheet.sw <= w, JSON.stringify(sleepSheet));
+    await browser.click('.sheet--sleep .sheet-actions .btn-ghost');
+    await wait(160);
+  }
+
   for (const [w, h] of [[1280, 720], [1366, 768], [1440, 900], [1440, 1000], [1920, 1080]]) {
     await browser.viewport(w, h, { dsf: 1, mobile: false });
     await browser.goto(BASE);

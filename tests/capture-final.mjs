@@ -30,6 +30,17 @@ try {
   await shot('mobile-home-2.png');
   await blur();
 
+  /* ---------- 睡眠质量窗口 ---------- */
+  await browser.clickAction('sleep-open');
+  await settle();
+  await blur();
+  await shot('mobile-sleep.png');
+  await browser.eval('document.querySelector(".sheet--sleep .sheet-scroll").scrollTop = 600');
+  await settle();
+  await blur();
+  await shot('mobile-sleep-form.png');
+  await browser.clickAction('close-sheet');
+
   await browser.clickAction('go-tab', '[data-tab="plan"]');
   await settle();
   await blur();
@@ -68,6 +79,29 @@ try {
   await blur();
   await shot('mobile-meal-settings.png');
   await browser.clickAction('close-sheet');
+
+  /* ---------- 睡眠不足联动：训练降档与配餐提示 ---------- */
+  await browser.eval(`(() => {
+    const s = JSON.parse(localStorage.getItem('dongke.state.v1'));
+    s.profile.frequency = 6;
+    localStorage.setItem('dongke.state.v1', JSON.stringify(s));
+  })()`);
+  await browser.goto(BASE);
+  await settle();
+  await browser.clickAction('sleep-open');
+  await settle();
+  await browser.setInput('#sleep-hours-input', '5.5');
+  await browser.eval('document.querySelector(\'input[name="sleep-quality"][value="2"]\').click()');
+  await browser.eval('Array.from(document.querySelectorAll(\'input[name="sleep-factor"]\')).find((x) => x.value === "精神压力").click()');
+  await browser.eval('document.querySelector(".sheet--sleep .btn-dark").click()');
+  await settle();
+  await blur();
+  await shot('mobile-sleep-recovery.png');
+  await browser.clickAction('go-tab', '[data-tab="meal"]');
+  await settle();
+  await blur();
+  await shot('mobile-meal-sleep.png');
+  await fresh();
 
   await browser.clickAction('go-tab', '[data-tab="records"]');
   await settle();
@@ -143,7 +177,7 @@ try {
   await sleep(550);
   await shot('desktop-home.png');
 
-  console.log('已生成最终截图：', 'desktop-home, mobile-home, mobile-plan, mobile-library, mobile-course-sheet, mobile-exercise-sheet, mobile-meal, mobile-meal-2, mobile-meal-dish, mobile-meal-settings, mobile-records, mobile-me, mobile-player, mobile-action-guide, onboarding x5, personalized home');
+  console.log('已生成最终截图：', 'desktop-home, mobile-home, mobile-sleep, mobile-sleep-form, mobile-plan, mobile-library, mobile-course-sheet, mobile-exercise-sheet, mobile-meal, mobile-meal-2, mobile-meal-dish, mobile-meal-settings, mobile-sleep-recovery, mobile-meal-sleep, mobile-records, mobile-me, mobile-player, mobile-action-guide, onboarding x5, personalized home');
   console.log('页面异常：', browser.errors, browser.consoleErrors);
 } finally {
   await browser.close();

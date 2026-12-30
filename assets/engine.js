@@ -428,19 +428,21 @@
   function generateRecovery(profileInput, date, variant) {
     var p = normalizeProfile(profileInput);
     var focus = p.focus || [];
-    var course;
-    if (focus.indexOf('肩颈') >= 0) course = D.COURSES.find(function (c) { return c.id === 'shoulder_relief'; });
-    else course = D.COURSES.find(function (c) { return c.id === 'sleep_stretch'; });
+    var variantNum = Number(variant) || 0;
+    var preferredId = focus.indexOf('肩颈') >= 0 ? 'shoulder_relief' : 'sleep_stretch';
+    var alternateId = preferredId === 'shoulder_relief' ? 'sleep_stretch' : 'shoulder_relief';
+    var chosenId = variantNum % 2 === 0 ? preferredId : alternateId;
+    var course = D.COURSES.find(function (c) { return c.id === chosenId; });
     var plan = planFromCourse(course, p, {
       isRecovery: true,
       reason: '今天是计划恢复日，用一组轻量舒展帮助身体恢复，也为下一次训练蓄力。'
     });
-    plan.id = 'recovery-' + toDateKey(date) + '-' + course.id;
+    plan.id = 'recovery-' + toDateKey(date) + '-' + course.id + '-v' + (variantNum % 2);
     plan.title = course.title;
     plan.kicker = 'RECOVERY DAY';
     plan.isDaily = true;
     plan.isRecovery = true;
-    plan.variant = Number(variant) || 0;
+    plan.variant = variantNum;
     return plan;
   }
 
@@ -639,11 +641,125 @@
     return list;
   }
 
+  /* ------------------------------------------------------------------ *
+   *  睡眠质量：时长 + 主观质量评分，并联动训练与配餐建议
+   *  评分只是一般性生活参考，不替代睡眠监测或医疗评估。
+   * ------------------------------------------------------------------ */
+  var SLEEP_FACTORS = D.SLEEP_FACTORS || [];
+  var SLEEP_QUALITY_LABELS = D.SLEEP_QUALITY_LABELS || ['很差', '一般', '尚可', '不错', '很好'];
+  var SLEEP_GRADE_LABELS = { poor: '需要恢复', fair: '有点欠账', good: '恢复充足' };
+
+  function normalizeSleepEntry(input) {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
+    var hours = Number(input.hours);
+    var quality = Number(input.quality);
+    if (!isFinite(hours) || hours <= 0 || hours > 24) return null;
+    if (!isFinite(quality) || quality < 1 || quality > 5) return null;
+    hours = clamp(Math.round(hours * 100) / 100, 0.5, 16);
+    quality = Math.round(clamp(quality, 1, 5));
+    var factors = [];
+    if (Array.isArray(input.factors)) {
+      input.factors.forEach(function (item) {
+        if (SLEEP_FACTORS.indexOf(item) >= 0 && factors.indexOf(item) < 0) factors.push(item);
+      });
+    }
+    return {
+      hours: hours,
+      quality: quality,
+      factors: factors,
+      updatedAt: typeof input.updatedAt === 'string' ? input.updatedAt : ''
+    };
+  }
+
+  function normalizeSleepLogs(input) {
+    var out = {};
+    if (!input || typeof input !== 'object' || Array.isArray(input)) return out;
+    Object.keys(input).forEach(function (key) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) return;
+      var entry = normalizeSleepEntry(input[key]);
+      if (entry) out[key] = entry;
+    });
+    return out;
+  }
+
+  function sleepDurationScore(hours) {
+    if (hours >= 7 && hours <= 9) return 100;
+    if (hours > 9 && hours <= 12) return 100 - (hours - 9) / 3 * 20;
+    if (hours > 12) return clamp(80 - (hours - 12) * 5, 60, 80);
+    if (hours >= 6) return 55 + (hours - 6) * 45;
+    if (hours >= 4.5) return 20 + (hours - 4.5) / 1.5 * 35;
+    if (hours < 4.5) return clamp(hours / 4.5 * 20, 0, 20);
+  }
+
+  function sleepSummary(input) {
+    var entry = normalizeSleepEntry(input);
+    if (!entry) return null;
+    var durationScore = sleepDurationScore(entry.hours);
+    var qualityScore = (entry.quality - 1) / 4 * 100;
+    var score = clamp(Math.round(durationScore * 0.55 + qualityScore * 0.45), 0, 100);
+    var grade = (entry.hours < 6 || score < 60) ? 'poor' : (entry.hours < 7 || score < 80) ? 'fair' : 'good';
+    var durationStatus = entry.hours < 6 ? '明显偏少' : entry.hours < 7 ? '偏少' : entry.hours <= 9 ? '充足' : '偏长';
+    var trainingLabels = { poor: '建议改为舒缓恢复', fair: '建议降低一档', good: '按计划训练' };
+    var dietLabels = { poor: '稳定能量 · 少糖少油', fair: '规律三餐 · 午间蛋白', good: '均衡三餐 · 正常节奏' };
+    var trainingAdvice = {
+      poor: '昨晚睡眠恢复得不够。今天优先安排舒缓拉伸，避免高强度训练；如果仍想动一动，选择轻松的散步或拉伸。',
+      fair: '今天仍可训练，但建议降低一档强度、延长组间休息，以完成动作和保持呼吸为先。',
+      good: '恢复充足，可以按计划完成今天的训练；仍以动作质量和身体感受为准。'
+    }[grade];
+    var dietAdvice = {
+      poor: '昨晚睡眠恢复得不够时，白天可能更容易想吃高糖高脂食物。今天优先规律吃三餐，选择高蛋白、高纤维、少精制糖的食物，并少量多次喝水；咖啡或茶尽量早些喝，别用甜饮料提神。',
+      fair: '昨晚睡眠有点欠账，今天尽量规律吃三餐；午餐保证蛋白质和蔬菜，下午困倦时先喝水或起身活动，再用适量水果或坚果做加餐。',
+      good: '睡眠充足时食欲和精力通常更稳，按正常节奏吃好三餐即可，不需要额外进补。'
+    }[grade];
+    return {
+      recorded: true,
+      hours: entry.hours,
+      quality: entry.quality,
+      qualityLabel: SLEEP_QUALITY_LABELS[entry.quality - 1],
+      factors: entry.factors.slice(),
+      updatedAt: entry.updatedAt,
+      durationScore: Math.round(durationScore),
+      qualityScore: Math.round(qualityScore),
+      score: score,
+      grade: grade,
+      gradeLabel: SLEEP_GRADE_LABELS[grade],
+      durationStatus: durationStatus,
+      trainingMode: grade === 'poor' ? 'recover' : grade === 'fair' ? 'easy' : 'normal',
+      trainingLabel: trainingLabels[grade],
+      trainingAdvice: trainingAdvice,
+      dietMode: grade === 'poor' ? 'stabilize' : grade === 'fair' ? 'regular' : 'maintain',
+      dietLabel: dietLabels[grade],
+      dietAdvice: dietAdvice
+    };
+  }
+
+  function buildSleepTrend(logsInput, date) {
+    var logs = normalizeSleepLogs(logsInput);
+    var end = normalizeDate(date || new Date());
+    var days = [];
+    for (var i = 6; i >= 0; i--) {
+      var d = addDays(end, -i);
+      var key = toDateKey(d);
+      days.push({ date: d, key: key, weekday: mondayIndex(d), summary: sleepSummary(logs[key]) });
+    }
+    var recorded = days.filter(function (day) { return !!day.summary; });
+    var scoreSum = recorded.reduce(function (sum, day) { return sum + day.summary.score; }, 0);
+    var hoursSum = recorded.reduce(function (sum, day) { return sum + day.summary.hours; }, 0);
+    return {
+      days: days,
+      recordedCount: recorded.length,
+      avgScore: recorded.length ? Math.round(scoreSum / recorded.length) : null,
+      avgHours: recorded.length ? roundTo(hoursSum / recorded.length, 1) : null,
+      latest: days[days.length - 1].summary
+    };
+  }
+
   function buildMealPlan(profileInput, nutritionInput, date, options) {
     options = options || {};
     var p = normalizeProfile(profileInput);
     var n = normalizeNutrition(nutritionInput);
     var targets = calculateNutrition(p, n);
+    var sleepInfo = options.sleep ? sleepSummary(options.sleep) : null;
     var key = toDateKey(date || new Date());
     var meals = MEAL_KEYS.map(function (mealKey) {
       var meta = D.MEAL_META[mealKey];
@@ -711,6 +827,8 @@
     totals.carbs = roundTo(totals.carbs, 1);
     totals.fat = roundTo(totals.fat, 1);
     totals.fiber = roundTo(totals.fiber, 1);
+    var advice = nutritionAdvice(targets, totals);
+    if (sleepInfo && sleepInfo.grade !== 'good') advice.unshift(sleepInfo.dietAdvice);
     return {
       date: key,
       targets: targets,
@@ -718,7 +836,8 @@
       dietLabel: targets.dietLabel,
       meals: meals,
       totals: totals,
-      advice: nutritionAdvice(targets, totals),
+      sleep: sleepInfo,
+      advice: advice,
       kcalDiff: Math.round(totals.kcal - targets.targetKcal)
     };
   }
@@ -742,6 +861,10 @@
     calculateNutrition: calculateNutrition,
     buildMealPlan: buildMealPlan,
     nutritionAdvice: nutritionAdvice,
+    normalizeSleepEntry: normalizeSleepEntry,
+    normalizeSleepLogs: normalizeSleepLogs,
+    sleepSummary: sleepSummary,
+    buildSleepTrend: buildSleepTrend,
     MEAL_KEYS: MEAL_KEYS,
     SEX_LABELS: SEX_LABELS,
     LEVEL_LABELS: LEVEL_LABELS,

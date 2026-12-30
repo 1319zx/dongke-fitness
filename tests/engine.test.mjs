@@ -145,6 +145,8 @@ check('课程匹配度均在 62–98', COURSES.every((c) => {
 }));
 const recovery = E.generateRecovery(relaxProfile, testDate, 0);
 check('休息日恢复课程为低强度拉伸', recovery.isRecovery === true && recovery.title.includes('肩颈') && recovery.timeline.every((e) => ['warmup', 'stretch'].includes(EX[e.exerciseId].category)));
+const recoveryAlt = E.generateRecovery(relaxProfile, testDate, 1);
+check('恢复日“换一个”会切换到另一款低强度课程', recoveryAlt.id !== recovery.id && recoveryAlt.title !== recovery.title && recoveryAlt.timeline.every((e) => ['warmup', 'stretch'].includes(EX[e.exerciseId].category)), recoveryAlt.title);
 
 /* ---------- 推荐排序 ---------- */
 const recs = E.recommendCourses(baseProfile, { limit: 6 });
@@ -279,6 +281,53 @@ check('全部配餐组合份量合法且符合饮食偏好', badSelection.length
 check('全部配餐组合热量与目标偏差不超过 8%', badKcal.length === 0, JSON.stringify(badKcal.slice(0, 3)));
 check('全部配餐组合每日合计与三餐相加一致', badTotals.length === 0, JSON.stringify(badTotals.slice(0, 2)));
 check(`配餐组合覆盖数量：${nutritionPlans} 份`, nutritionPlans === 3 * 4 * 3 * 4 * 4);
+
+/* ---------- 睡眠质量与训练 / 配餐联动 ---------- */
+check('睡眠因素与质量标签配置完整', D.SLEEP_FACTORS.length === 8 && D.SLEEP_QUALITY_LABELS.length === 5 && D.SLEEP_QUALITY_LABELS[0] === '很差' && D.SLEEP_QUALITY_LABELS[4] === '很好');
+const goodSleep = E.sleepSummary({ hours: 7.5, quality: 4, factors: [] });
+const poorSleep = E.sleepSummary({ hours: 5.5, quality: 2, factors: ['精神压力', '未知因素', '精神压力'] });
+const fairSleep = E.sleepSummary({ hours: 6.5, quality: 4, factors: [] });
+const lowQualitySleep = E.sleepSummary({ hours: 10.5, quality: 1, factors: [] });
+const longSleep = E.sleepSummary({ hours: 11, quality: 5, factors: [] });
+check('良好睡眠评分与分级正确', goodSleep.recorded && goodSleep.score === 89 && goodSleep.grade === 'good' && goodSleep.gradeLabel === '恢复充足' && goodSleep.trainingMode === 'normal' && goodSleep.dietMode === 'maintain', JSON.stringify(goodSleep));
+check('短时低质量睡眠评分与分级正确', poorSleep.score === 35 && poorSleep.grade === 'poor' && poorSleep.gradeLabel === '需要恢复' && poorSleep.trainingMode === 'recover' && poorSleep.dietMode === 'stabilize', JSON.stringify(poorSleep));
+check('睡眠不足的建议与饮食提醒包含具体方向', poorSleep.trainingAdvice.includes('舒缓') && poorSleep.dietAdvice.includes('高糖高脂') && poorSleep.dietLabel.includes('稳定能量'));
+check('睡眠一般时给出降档建议', fairSleep.score === 76 && fairSleep.grade === 'fair' && fairSleep.trainingMode === 'easy' && fairSleep.dietMode === 'regular', JSON.stringify(fairSleep));
+check('睡眠长但质量差时仍归为需要恢复', lowQualitySleep.grade === 'poor' && lowQualitySleep.durationStatus === '偏长' && lowQualitySleep.qualityScore === 0, JSON.stringify(lowQualitySleep));
+check('长睡眠不会被奖励为无限高分', longSleep.score === 93 && longSleep.durationScore === 87 && longSleep.grade === 'good', JSON.stringify(longSleep));
+check('睡眠因素只保留合法项且去重', poorSleep.factors.length === 1 && poorSleep.factors[0] === '精神压力');
+check('异常睡眠输入会返回空结果', E.normalizeSleepEntry(null) === null && E.normalizeSleepEntry({}) === null && E.normalizeSleepEntry({ hours: 'abc', quality: 3 }) === null && E.normalizeSleepEntry({ hours: 7, quality: 6 }) === null);
+const clampedSleep = E.normalizeSleepEntry({ hours: 18, quality: 5, factors: ['酒精', '酒精', '不存在'], updatedAt: 123 });
+check('睡眠记录会规范时长、影响因素与更新时间', clampedSleep.hours === 16 && clampedSleep.quality === 5 && clampedSleep.factors.join(',') === '酒精' && clampedSleep.updatedAt === '');
+const normalizedSleepLogs = E.normalizeSleepLogs({
+  '2026-12-31': { hours: 7.5, quality: 4 },
+  '2026-12-30': { hours: 5.5, quality: 2 },
+  'bad-key': { hours: 8, quality: 5 },
+  '2026-12-29': { hours: 0, quality: 5 }
+});
+check('睡眠日志会过滤非法日期与记录', Object.keys(normalizedSleepLogs).join(',') === '2026-12-31,2026-12-30');
+const sleepTrendDate = new Date(2026, 11, 31);
+const sleepTrend = E.buildSleepTrend({
+  '2026-12-31': { hours: 7.5, quality: 4 },
+  '2026-12-30': { hours: 5.5, quality: 2 },
+  '2026-12-29': { hours: 7.5, quality: 4 }
+}, sleepTrendDate);
+check('7 天睡眠趋势固定为 7 天', sleepTrend.days.length === 7 && sleepTrend.days[sleepTrend.days.length - 1].key === '2026-12-31');
+check('睡眠趋势会汇总有记录的日期', sleepTrend.recordedCount === 3 && sleepTrend.avgScore === 71 && sleepTrend.avgHours === 6.8 && sleepTrend.latest.score === 89, JSON.stringify(sleepTrend));
+let sleepScoreRangeOk = true;
+for (let hours = 3; hours <= 12; hours += 0.5) {
+  for (let quality = 1; quality <= 5; quality++) {
+    const s = E.sleepSummary({ hours, quality });
+    if (!s || s.score < 0 || s.score > 100 || !['poor', 'fair', 'good'].includes(s.grade)) { sleepScoreRangeOk = false; break; }
+  }
+}
+check('睡眠评分在所有时长与质量组合下保持 0–100 且分级合法', sleepScoreRangeOk);
+const sleepMealGood = E.buildMealPlan(baseProfile, nutritionDefault, testDate, { sleep: { hours: 7.5, quality: 4 } });
+const sleepMealPoor = E.buildMealPlan(baseProfile, nutritionDefault, testDate, { sleep: { hours: 5.5, quality: 2 } });
+check('配餐结果会携带睡眠状态', sleepMealGood.sleep && sleepMealGood.sleep.grade === 'good' && sleepMealPoor.sleep && sleepMealPoor.sleep.grade === 'poor');
+check('睡眠不足会在配餐提示中前置饮食建议', sleepMealPoor.advice[0].includes('高糖高脂') && sleepMealPoor.advice[0].includes('规律吃三餐'));
+check('睡眠状态不会擅自改变营养目标', JSON.stringify(sleepMealGood.targets) === JSON.stringify(sleepMealPoor.targets));
+check('睡眠充足不额外堆叠饮食建议', sleepMealGood.advice[0].includes('三餐整体') && !sleepMealGood.advice.some((line) => line.includes('高糖高脂')));
 
 /* ---------- 输入容错 ---------- */
 const weird = E.generateDaily({ goal: 'not-real', level: 'x', place: 'moon', frequency: 99, duration: 7, focus: [], weight: 'abc' }, null, 'bad-date', 99);

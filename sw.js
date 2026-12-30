@@ -1,7 +1,7 @@
 /* 动刻 DONGKE · Service Worker
  * 对应用外壳采用网络优先、缓存兜底策略：在线时总能拿到最新版本，离线时仍可打开与训练。
  */
-const CACHE_NAME = 'dongke-shell-v1.2.0';
+const CACHE_NAME = 'dongke-shell-v1.3.0';
 const VIDEO_IDS = [
   'arm_swings', 'band_row', 'band_walk', 'bird_dog', 'bodyweight_squat', 'burpee', 'cat_cow', 'chest_opener',
   'child_pose', 'cobra', 'dead_bug', 'down_dog', 'dumbbell_deadlift', 'dumbbell_fly', 'dumbbell_press', 'dumbbell_row',

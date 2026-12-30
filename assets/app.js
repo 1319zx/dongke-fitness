@@ -8,7 +8,7 @@
   var E = window.DK_ENGINE;
   var EX = D.EXERCISES;
   var STORE_KEY = 'dongke.state.v1';
-  var APP_VERSION = '1.2.0';
+  var APP_VERSION = '1.3.0';
   var DAY_NAMES = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
   var WEEK_SHORT = ['一', '二', '三', '四', '五', '六', '日'];
   var WEEK_EN = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
@@ -17,6 +17,7 @@
   var PLACE_THEME = { home: 'lime', home_equip: 'violet', gym: 'amber', outdoor: 'sky' };
   var EX_CATEGORY_LABELS = { warmup: '动态热身', cardio: '燃脂有氧', strength: '力量训练', core: '核心训练', stretch: '拉伸放松' };
   var INTENSITY_LABELS = { 1: '低强度', 2: '中等强度', 3: '高强度' };
+  var SLEEP_QUALITY_EMOJI = ['😣', '😕', '🙂', '😊', '😴'];
 
   var DEFAULT_PROFILE = {
     name: '阿跃', goal: 'fatloss', level: 'beginner', frequency: 4,
@@ -79,7 +80,8 @@
     book: '<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15.5H6.5A2.5 2.5 0 0 0 4 21z"/><path d="M4 5.5V21M8.5 7.5H16M8.5 11.5H16"/>',
     wind: '<path d="M3 8h11a3 3 0 1 0-3-3M3 12h15a3 3 0 1 1-3 3M3 16h7a2 2 0 1 1-2 2"/>',
     meal: '<path d="M4 12h16a8 8 0 0 1-16 0z"/><path d="M8 8c0-2 1.1-2.1 1.1-4M12 8c0-2 1.1-2.1 1.1-4M16 8c0-2 1.1-2.1 1.1-4"/><path d="M7 20h10"/>',
-    sliders: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>'
+    sliders: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
+    sleep: '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z"/><path d="M15 7h4l-4 5h4"/>'
   };
 
   function icon(name, size, cls) {
@@ -245,6 +247,30 @@
     }).sort(function (a, b) { return a.date.localeCompare(b.date); });
   }
 
+  function buildSeedSleepLogs() {
+    var seeds = [
+      [-6, 6.5, 3, ['睡前刷手机']],
+      [-5, 7.5, 4, []],
+      [-4, 5.5, 2, ['入睡困难', '精神压力']],
+      [-3, 8, 4, []],
+      [-2, 7, 3, ['夜醒或早醒']],
+      [-1, 8, 5, []],
+      [0, 7.5, 4, []]
+    ];
+    var today = nowDate();
+    var logs = {};
+    seeds.forEach(function (seed) {
+      var date = E.toDateKey(E.addDays(today, seed[0]));
+      logs[date] = {
+        hours: seed[1],
+        quality: seed[2],
+        factors: seed[3].slice(),
+        updatedAt: date + 'T07:10:00'
+      };
+    });
+    return logs;
+  }
+
   function createDefaultState() {
     return {
       version: 1,
@@ -254,6 +280,7 @@
       weights: buildSeedWeights(),
       customToday: null,
       dailyVariant: {},
+      sleepLogs: buildSeedSleepLogs(),
       nutrition: Object.assign({}, DEFAULT_NUTRITION, { swaps: {} })
     };
   }
@@ -275,6 +302,7 @@
         weights: Array.isArray(parsed.weights) && parsed.weights.length ? parsed.weights : fallback.weights,
         customToday: parsed.customToday && parsed.customToday.date ? parsed.customToday : null,
         dailyVariant: parsed.dailyVariant && typeof parsed.dailyVariant === 'object' ? parsed.dailyVariant : {},
+        sleepLogs: E.normalizeSleepLogs(parsed.sleepLogs && typeof parsed.sleepLogs === 'object' ? parsed.sleepLogs : fallback.sleepLogs),
         nutrition: E.normalizeNutrition(Object.assign({}, fallback.nutrition, parsed.nutrition || {}))
       };
     } catch (err) {
@@ -403,24 +431,48 @@
     return Number(state.dailyVariant[todayKey()]) || 0;
   }
 
+  function sleepForDate(key) {
+    return E.sleepSummary((state.sleepLogs || {})[key]);
+  }
+
   function getTodayPlan() {
     var key = todayKey();
+    var sleep = sleepForDate(key);
+    var plan = null;
+    var isCustom = false;
     if (state.customToday && state.customToday.date === key) {
       var course = D.COURSES.find(function (c) { return c.id === state.customToday.courseId; });
       if (course) {
-        var customPlan = E.planFromCourse(course, state.profile, {
+        plan = E.planFromCourse(course, state.profile, {
           reason: '你已将它设为今日训练 · 按自己的节奏完成它。'
         });
-        customPlan.isCustomToday = true;
-        customPlan.kicker = 'YOUR PICK';
-        return customPlan;
+        plan.isCustomToday = true;
+        plan.kicker = 'YOUR PICK';
+        isCustom = true;
       }
     }
-    var schedule = D.SCHEDULES[state.profile.frequency] || D.SCHEDULES[4];
-    if (schedule.indexOf(E.mondayIndex(nowDate())) >= 0) {
-      return E.generateDaily(state.profile, state.history, nowDate(), getTodayVariant());
+    if (!plan) {
+      var schedule = D.SCHEDULES[state.profile.frequency] || D.SCHEDULES[4];
+      if (schedule.indexOf(E.mondayIndex(nowDate())) >= 0) {
+        plan = E.generateDaily(state.profile, state.history, nowDate(), getTodayVariant());
+      } else {
+        plan = E.generateRecovery(state.profile, nowDate(), getTodayVariant());
+      }
     }
-    return E.generateRecovery(state.profile, nowDate(), getTodayVariant());
+    if (sleep && sleep.grade === 'poor' && !isCustom) {
+      plan = E.generateRecovery(state.profile, nowDate(), getTodayVariant());
+      plan.id = 'sleep-recovery-' + key;
+      plan.kicker = 'SLEEP RECOVERY';
+      plan.reason = '昨晚睡眠 ' + sleep.hours.toFixed(1) + ' 小时 · 质量' + sleep.qualityLabel + '。今天以舒缓恢复为主，给身体留出修复时间。';
+      plan.desc = '睡眠恢复不够时，恢复优先。今天把强度降下来，用轻量舒展找回节奏。';
+      plan.isDaily = true;
+      plan.isRecovery = true;
+      plan.sleepAdjusted = true;
+    } else {
+      plan.sleepAdjusted = false;
+    }
+    plan.sleep = sleep;
+    return plan;
   }
 
   function getWeekRows() {
@@ -543,6 +595,50 @@
     return homeHTML();
   }
 
+  function sleepTrainingPill(info, plan) {
+    if (!info) return '待记录';
+    if (plan && plan.isCustomToday) {
+      if (info.grade === 'poor') return '自选保留 · 建议降档';
+      if (info.grade === 'fair') return '建议降低一档';
+      return '按计划训练';
+    }
+    if (plan && plan.sleepAdjusted) return '以舒缓恢复为主';
+    if (plan && plan.isRecovery) {
+      if (info.grade === 'poor') return '恢复日 · 多休息';
+      if (info.grade === 'fair') return '恢复日 · 保持轻松';
+      return '恢复日 · 轻量舒展';
+    }
+    if (info.grade === 'poor') return '以舒缓恢复为主';
+    if (info.grade === 'fair') return '建议降低一档';
+    return '按计划训练';
+  }
+
+  function sleepCardHTML(info, plan) {
+    if (!info) {
+      return '<section class="sleep-card sleep-card--empty" aria-label="睡眠质量">' +
+        '<div class="sleep-card-top">' +
+          '<div class="sleep-card-title"><span class="sleep-card-ico">' + icon('sleep', 18) + '</span><div><p class="overline">LAST NIGHT · SLEEP</p><h3>睡眠质量</h3></div></div>' +
+          '<button type="button" class="sleep-more" data-action="sleep-open">记录' + icon('chevronRight', 14) + '</button>' +
+        '</div>' +
+        '<div class="sleep-card-main"><span class="sleep-score-badge">--</span><div class="sleep-card-copy"><b>还没记录昨晚睡眠</b><p>记录后，今天的训练和配餐会跟着调整。</p></div></div>' +
+      '</section>';
+    }
+    return '<section class="sleep-card sleep-card--' + info.grade + '" aria-label="睡眠质量">' +
+      '<div class="sleep-card-top">' +
+        '<div class="sleep-card-title"><span class="sleep-card-ico">' + icon('sleep', 18) + '</span><div><p class="overline">LAST NIGHT · SLEEP</p><h3>睡眠质量</h3></div></div>' +
+        '<button type="button" class="sleep-more" data-action="sleep-open">查看' + icon('chevronRight', 14) + '</button>' +
+      '</div>' +
+      '<div class="sleep-card-main">' +
+        '<span class="sleep-score-badge">' + info.score + '<small>分</small></span>' +
+        '<div class="sleep-card-copy"><b>' + esc(info.gradeLabel) + '</b><p>' + info.hours.toFixed(1) + ' 小时 · 质量' + esc(info.qualityLabel) + '</p></div>' +
+      '</div>' +
+      '<div class="sleep-link-row">' +
+        '<span class="sleep-link-pill">' + icon('dumbbell', 13) + '训练 · ' + esc(sleepTrainingPill(info, plan)) + '</span>' +
+        '<span class="sleep-link-pill">' + icon('meal', 13) + '配餐 · ' + esc(info.dietLabel) + '</span>' +
+      '</div>' +
+    '</section>';
+  }
+
   function homeHTML() {
     var now = nowDate();
     var plan = getTodayPlan();
@@ -551,6 +647,7 @@
     var todayRecs = recordsOn(todayKey());
     var trainedToday = todayRecs.length > 0;
     var tip = getTip(now);
+    var sleepInfo = sleepForDate(todayKey());
     var goal = D.GOALS[state.profile.goal];
     var secondary = E.recommendCourses(state.profile, {
       variant: getTodayVariant(), limit: 6,
@@ -579,7 +676,11 @@
 
     var reason = trainedToday
       ? '今天已完成 ' + todayRecs.length + ' 次训练。想加练的话，建议放慢节奏，留意身体感受。'
-      : plan.reason;
+      : sleepInfo && plan.sleep && plan.sleep.grade === 'fair' && !plan.isCustomToday
+        ? '昨夜睡眠有点欠账，今天保留训练，但建议降低一档强度、延长组间休息。'
+        : plan.reason;
+    var heroTagText = trainedToday ? '今日已练' : plan.sleepAdjusted ? '睡眠恢复' : '今日推荐';
+    var heroTagIcon = trainedToday ? 'check' : plan.sleepAdjusted ? 'sleep' : 'sparkle';
     var titleParts = String(plan.title).split(' · ');
     var heroTitleHTML = '<h2 class="hero-title"><span>' + esc(titleParts[0]) + '</span>' +
       (titleParts.length > 1 ? '<em><i>·</i>' + esc(titleParts.slice(1).join(' · ')) + '</em>' : '') + '</h2>';
@@ -595,8 +696,10 @@
 
       '<article class="hero-card">' +
         '<div class="hero-top">' +
-          '<span class="hero-tag">' + icon(trainedToday ? 'check' : 'sparkle', 14) + (trainedToday ? '今日已练' : '今日推荐') + '</span>' +
-          '<button type="button" class="hero-swap" data-action="swap-today">' + icon('refresh', 14) + '换一个</button>' +
+          '<span class="hero-tag">' + icon(heroTagIcon, 14) + heroTagText + '</span>' +
+          (plan.sleepAdjusted
+            ? '<button type="button" class="hero-swap" data-action="sleep-open">' + icon('sleep', 14) + '睡眠调整</button>'
+            : '<button type="button" class="hero-swap" data-action="swap-today">' + icon('refresh', 14) + '换一个</button>') +
         '</div>' +
         '<div class="hero-copy">' +
           '<p class="hero-kicker">' + WEEK_EN[E.mondayIndex(now)] + ' · ' + esc(plan.kicker || 'DAILY FLOW') + ' · ' + esc(goal.short) + '</p>' +
@@ -612,6 +715,8 @@
         '<div class="hero-reason">' + icon('sparkle', 14) + '<span>' + esc(reason) + '</span></div>' +
         '<button type="button" class="btn-hero" data-action="start-today"><span>' + icon('play', 18) + cta + '</span><i>' + icon('arrowRight', 20) + '</i></button>' +
       '</article>' +
+
+      sleepCardHTML(sleepInfo, plan) +
 
       '<section class="card week-card" aria-label="本周训练节奏">' +
         '<div class="section-row">' +
@@ -956,6 +1061,7 @@
         settingSwitch('sound', 'sound', '训练提示音', '动作切换与完成时播放轻提示音', !!state.settings.sound) +
         settingSwitch('haptics', 'vibrate', '震动反馈', '在支持的设备上提供轻微触感反馈', !!state.settings.haptics) +
         settingLink('open-weight', 'scale', '记录体重', '更新体重，同时校准热量估算') +
+        settingLink('sleep-open', 'sleep', '睡眠质量', '记录昨晚睡眠，联动今日训练与配餐') +
         settingLink('confirm-reset', 'refresh', '恢复体验数据', '重新载入初始体验档案与演示记录') +
         settingLink('open-about', 'info', '关于动刻', '版本 ' + APP_VERSION + ' · 产品说明与健康提示') +
       '</section>' +
@@ -1012,7 +1118,9 @@
   }
 
   function currentMealPlan() {
-    return E.buildMealPlan(state.profile, state.nutrition, mealDate());
+    var date = mealDate();
+    var sleep = (Number(ui.mealOffset) || 0) === 0 ? sleepForDate(E.toDateKey(date)) : null;
+    return E.buildMealPlan(state.profile, state.nutrition, date, { sleep: sleep });
   }
 
   function fmtInt(value) {
@@ -1047,6 +1155,21 @@
       '<div class="meal-progress-head"><span>' + esc(label) + '</span><span><b>' + valueRight.split(' / ')[0] + '</b> / ' + valueRight.split(' / ')[1] + '</span></div>' +
       '<div class="meal-progress-track" role="progressbar" aria-label="' + esc(label) + '" aria-valuemin="0" aria-valuemax="' + target + '" aria-valuenow="' + Math.min(actual, target) + '"><i style="width:' + pct.toFixed(1) + '%"></i></div>' +
       '</div>';
+  }
+
+  function mealSleepBannerHTML(sleep) {
+    if (!sleep) {
+      return '<button type="button" class="meal-sleep-banner is-empty" data-action="sleep-open">' +
+        '<span class="meal-sleep-ico">' + icon('sleep', 18) + '</span>' +
+        '<span class="meal-sleep-copy"><small>昨晚睡眠</small><b>记录睡眠，联动今天的配餐与训练</b><em>还没有记录，点击补充</em></span>' +
+        icon('chevronRight', 16) +
+      '</button>';
+    }
+    return '<button type="button" class="meal-sleep-banner meal-sleep-banner--' + sleep.grade + '" data-action="sleep-open">' +
+      '<span class="meal-sleep-ico">' + icon('sleep', 18) + '</span>' +
+      '<span class="meal-sleep-copy"><small>昨晚睡眠 · ' + sleep.score + ' 分</small><b>' + esc(sleep.gradeLabel) + '</b><em>' + esc(sleep.trainingLabel) + ' · ' + esc(sleep.dietLabel) + '</em></span>' +
+      icon('chevronRight', 16) +
+    '</button>';
   }
 
   function mealHTML() {
@@ -1164,6 +1287,7 @@
         '<button type="button" class="meal-date-arrow" data-action="meal-day-next" aria-label="后一天"' + (canNext ? '' : ' disabled') + '>' + icon('chevronRight', 18) + '</button>' +
       '</section>' +
       (offset !== 0 ? '<button type="button" class="meal-today-btn" data-action="meal-day-today">' + icon('refresh', 13) + '回到今天</button>' : '') +
+      (offset === 0 ? mealSleepBannerHTML(plan.sleep) : '') +
       targetCard +
       mealsHTML +
       summaryCard +
@@ -1270,6 +1394,189 @@
       '</footer>';
   }
 
+  function sleepTrainingEffect(info) {
+    if (!info) {
+      return {
+        title: '记录后自动匹配',
+        text: '记录昨晚睡眠后，动刻会为今天匹配更合适的训练强度，并把恢复放在第一位。'
+      };
+    }
+    var plan = getTodayPlan();
+    if (plan.isCustomToday) {
+      if (info.grade === 'poor') {
+        return {
+          title: '保留今日自选课程',
+          text: '你今天手动选择了课程，动刻不会强制替换；但昨晚恢复不够，建议降低强度或改练舒缓拉伸。'
+        };
+      }
+      if (info.grade === 'fair') {
+        return {
+          title: '保留今日自选课程',
+          text: '自选课程会保留；昨晚睡眠有点欠账，建议降低一档强度、延长组间休息。'
+        };
+      }
+      return { title: '按计划训练', text: '恢复充足，可以按自己的安排完成今天的训练。' };
+    }
+    var schedule = D.SCHEDULES[state.profile.frequency] || D.SCHEDULES[4];
+    var plannedTraining = schedule.indexOf(E.mondayIndex(nowDate())) >= 0;
+    if (info.grade === 'poor') {
+      if (!plannedTraining) {
+        return {
+          title: '今天是恢复日',
+          text: '今天原计划就是轻量舒展；昨晚恢复不够，更应保持轻松，不必加练。'
+        };
+      }
+      return {
+        title: '今日以舒缓恢复为主',
+        text: '今日推荐已按睡眠状态降为轻量舒展，先恢复再训练；你仍可在课程库手动选择其他课程。'
+      };
+    }
+    if (plan.isRecovery) {
+      return {
+        title: '今天是恢复日',
+        text: info.grade === 'fair'
+          ? '今天原计划就是轻量舒展；昨晚睡眠有点欠账，保持轻松即可，不必加练。'
+          : '今天原计划就是轻量舒展；昨晚恢复充足，按恢复日安排拉伸即可，也不必额外加练。'
+      };
+    }
+    if (info.grade === 'fair') {
+      return {
+        title: '保留训练，建议降一档',
+        text: '今天仍可训练；建议降低强度、延长组间休息，不追求个人最好成绩。'
+      };
+    }
+    return {
+      title: '按计划训练',
+      text: '恢复充足，可以按计划完成今天的训练，仍以动作质量和身体感受为准。'
+    };
+  }
+
+  function sleepDietEffect(info) {
+    if (!info) {
+      return {
+        title: '记录后自动匹配',
+        text: '记录昨晚睡眠后，配餐页会在饮食提示中给出更贴合今天状态的建议。'
+      };
+    }
+    return { title: info.dietLabel, text: info.dietAdvice };
+  }
+
+  function sleepHoursText(hours) {
+    return Number(hours).toFixed(1);
+  }
+
+  function sleepSheetHTML() {
+    var key = todayKey();
+    var entry = (state.sleepLogs || {})[key] || null;
+    var info = E.sleepSummary(entry);
+    var trend = E.buildSleepTrend(state.sleepLogs || {}, nowDate());
+    var hours = entry ? entry.hours : 7.5;
+    var quality = entry ? entry.quality : 3;
+    var selectedFactors = entry && Array.isArray(entry.factors) ? entry.factors : [];
+    var training = sleepTrainingEffect(info);
+    var diet = sleepDietEffect(info);
+    var preview = E.sleepSummary({ hours: hours, quality: quality, factors: [] });
+    var bars = trend.days.map(function (day) {
+      var s = day.summary;
+      var grade = s ? s.grade : 'empty';
+      return '<div class="sleep-bar' + (s ? '' : ' is-empty') + (day.key === key ? ' is-today' : '') + '">' +
+        '<span class="sleep-bar-score">' + (s ? s.score : '–') + '</span>' +
+        '<span class="sleep-bar-track"><i class="sleep-bar-fill sleep-bar-fill--' + grade + '" style="height:' + (s ? Math.max(8, s.score) : 0) + '%"></i></span>' +
+        '<span class="sleep-bar-day">' + WEEK_SHORT[day.weekday] + '<small>' + day.date.getDate() + '</small></span>' +
+      '</div>';
+    }).join('');
+    var qualityOptions = D.SLEEP_QUALITY_LABELS.map(function (label, index) {
+      var value = index + 1;
+      return '<label class="sleep-quality-option">' +
+        '<input type="radio" name="sleep-quality" value="' + value + '"' + (quality === value ? ' checked' : '') + '>' +
+        '<span><i aria-hidden="true">' + SLEEP_QUALITY_EMOJI[index] + '</i><b>' + esc(label) + '</b></span>' +
+      '</label>';
+    }).join('');
+    var factorOptions = D.SLEEP_FACTORS.map(function (factor) {
+      var checked = selectedFactors.indexOf(factor) >= 0;
+      return '<label class="sleep-factor-option">' +
+        '<input type="checkbox" name="sleep-factor" value="' + esc(factor) + '"' + (checked ? ' checked' : '') + '>' +
+        '<span><i></i>' + esc(factor) + '</span>' +
+      '</label>';
+    }).join('');
+    return '<div class="sheet-scroll sleep-scroll">' +
+        '<header class="sleep-hero">' +
+          '<span class="sheet-handle" aria-hidden="true"></span>' +
+          '<button type="button" class="sheet-close" data-action="close-sheet" aria-label="关闭睡眠质量窗口">' + icon('close', 20) + '</button>' +
+          '<div class="sleep-hero-top"><span class="glass-chip">' + icon('sleep', 13) + 'SLEEP QUALITY</span><span class="glass-chip glass-chip--match">成人参考 7–9 小时</span></div>' +
+          '<div class="sleep-hero-main">' +
+            '<span class="sleep-score-ring sleep-score-ring--' + (info ? info.grade : 'empty') + '" style="--sleep-score:' + (info ? info.score : 0) + '"><i><b>' + (info ? info.score : '--') + '</b><small>' + (info ? '分' : '') + '</small></i></span>' +
+            '<div class="sleep-hero-copy"><p class="course-hero-kicker">LAST NIGHT · 昨晚</p><h2>睡眠质量</h2><p>' + (info ? esc(info.gradeLabel) + ' · ' + sleepHoursText(info.hours) + ' 小时' : '还没有记录，填写下面的睡眠情况') + '</p></div>' +
+          '</div>' +
+          '<p class="sleep-hero-foot">' + icon('heart', 14) + '昨晚的恢复，会影响今天的训练强度与食欲节律。</p>' +
+        '</header>' +
+        '<div class="sleep-body">' +
+          '<section class="sleep-trend-card" aria-label="最近 7 天睡眠评分">' +
+            '<div class="section-row"><div><p class="overline">LAST 7 DAYS</p><h3>最近 7 天</h3></div><span class="sleep-avg">' + (trend.recordedCount ? '平均 ' + trend.avgScore + ' 分 · ' + sleepHoursText(trend.avgHours) + ' 小时' : '暂无记录') + '</span></div>' +
+            '<div class="sleep-bars" role="img" aria-label="最近 7 天睡眠评分">' + bars + '</div>' +
+          '</section>' +
+
+          '<section class="sleep-effect-list" aria-label="睡眠对今天的影响">' +
+            '<div class="sleep-effect-card sleep-effect-card--training">' +
+              '<div class="sleep-effect-head"><span class="sleep-effect-ico">' + icon('dumbbell', 18) + '</span><div><small>对今日训练的影响</small><b>' + esc(training.title) + '</b></div><button type="button" class="sleep-effect-link" data-action="sleep-go" data-tab="home">查看训练' + icon('chevronRight', 13) + '</button></div>' +
+              '<p>' + esc(training.text) + '</p>' +
+            '</div>' +
+            '<div class="sleep-effect-card sleep-effect-card--diet">' +
+              '<div class="sleep-effect-head"><span class="sleep-effect-ico">' + icon('meal', 18) + '</span><div><small>对今日配餐的影响</small><b>' + esc(diet.title) + '</b></div><button type="button" class="sleep-effect-link" data-action="sleep-go" data-tab="meal">查看配餐' + icon('chevronRight', 13) + '</button></div>' +
+              '<p>' + esc(diet.text) + '</p>' +
+            '</div>' +
+          '</section>' +
+
+          '<section class="sleep-form-card" aria-label="记录昨晚睡眠">' +
+            '<div class="sleep-form-head"><div><p class="overline">LAST NIGHT LOG</p><h3>记录昨晚睡眠</h3></div><span class="sleep-record-state">' + (info ? '已记录 · ' + sleepHoursText(info.hours) + ' 小时' : '未记录') + '</span></div>' +
+            '<fieldset class="sleep-fieldset">' +
+              '<legend class="field-label">睡眠时长</legend>' +
+              '<div class="sleep-hours-head"><label for="sleep-hours-input">大概睡了多久</label><output id="sleep-hours-output" for="sleep-hours-input">' + sleepHoursText(hours) + '<small>小时</small></output></div>' +
+              '<input type="range" id="sleep-hours-input" name="sleep-hours" min="3" max="12" step="0.5" value="' + hours + '" data-autofocus aria-describedby="sleep-hours-help">' +
+              '<div class="sleep-range-scale"><span>3h</span><span>建议 7–9h</span><span>12h</span></div>' +
+              '<p class="field-help" id="sleep-hours-help">按整晚实际睡着的时间估计即可，不需要精确到分钟。</p>' +
+            '</fieldset>' +
+            '<fieldset class="sleep-fieldset">' +
+              '<legend class="field-label">睡眠质量</legend>' +
+              '<div class="sleep-quality-grid">' + qualityOptions + '</div>' +
+            '</fieldset>' +
+            '<fieldset class="sleep-fieldset">' +
+              '<legend class="field-label">影响因素 <span>可多选</span></legend>' +
+              '<div class="sleep-factor-grid">' + factorOptions + '</div>' +
+            '</fieldset>' +
+            '<div class="sleep-live" aria-live="polite"><span>预计评分</span><b id="sleep-live-score">' + preview.score + '</b><em>分</em><strong id="sleep-live-grade" class="sleep-live-grade sleep-live-grade--' + preview.grade + '">' + esc(preview.gradeLabel) + '</strong></div>' +
+          '</section>' +
+
+          '<div class="nut-method-note sleep-method-note">' + icon('info', 15) + '<p>评分由睡眠时长（55%）与主观睡眠质量（45%）估算，仅作日常自我观察与训练、饮食安排的参考，不是医学检查。若持续失眠、打鼾憋醒或白天明显嗜睡，请咨询医生或睡眠专业人士。</p></div>' +
+        '</div>' +
+      '</div>' +
+      '<footer class="sheet-actions">' +
+        '<button type="button" class="btn btn-ghost sheet-secondary" data-action="close-sheet">取消</button>' +
+        '<button type="submit" class="btn btn-dark btn-flex">' + icon('check', 17) + '保存睡眠</button>' +
+      '</footer>';
+  }
+
+  function updateSleepPreview() {
+    var form = $('.sheet--sleep');
+    if (!form) return;
+    var hoursInput = form.querySelector('#sleep-hours-input');
+    var qualityInput = form.querySelector('input[name="sleep-quality"]:checked');
+    if (!hoursInput || !qualityInput) return;
+    var hours = Number(hoursInput.value);
+    var quality = Number(qualityInput.value);
+    var output = form.querySelector('#sleep-hours-output');
+    if (output) output.innerHTML = sleepHoursText(hours) + '<small>小时</small>';
+    var preview = E.sleepSummary({ hours: hours, quality: quality, factors: [] });
+    if (!preview) return;
+    var scoreEl = form.querySelector('#sleep-live-score');
+    var gradeEl = form.querySelector('#sleep-live-grade');
+    if (scoreEl) scoreEl.textContent = String(preview.score);
+    if (gradeEl) {
+      gradeEl.textContent = preview.gradeLabel;
+      gradeEl.className = 'sleep-live-grade sleep-live-grade--' + preview.grade;
+    }
+  }
+
   /* ------------------------------------------------------------------ *
    *  轻提示与底部弹层
    * ------------------------------------------------------------------ */
@@ -1314,6 +1621,7 @@
     if (sheet.type === 'about') return '关于动刻';
     if (sheet.type === 'dish') return '菜品详情：' + sheet.data.meal.dish.name;
     if (sheet.type === 'nutrition') return '调整配餐目标';
+    if (sheet.type === 'sleep') return '睡眠质量';
     if (sheet.type === 'quit') return '结束训练确认';
     if (sheet.type === 'complete') return '训练完成';
     return '详情';
@@ -1322,10 +1630,11 @@
   function renderSheets() {
     if (!sheetRoot) return;
     sheetRoot.innerHTML = ui.sheets.map(function (sheet, index) {
-      var isForm = sheet.type === 'weight' || sheet.type === 'nutrition';
+      var isForm = sheet.type === 'weight' || sheet.type === 'nutrition' || sheet.type === 'sleep';
       var tag = isForm ? 'form' : 'section';
       var formAttrs = sheet.type === 'weight' ? ' data-form="weight" novalidate'
-        : sheet.type === 'nutrition' ? ' data-form="nutrition" novalidate' : '';
+        : sheet.type === 'nutrition' ? ' data-form="nutrition" novalidate'
+        : sheet.type === 'sleep' ? ' data-form="sleep" novalidate' : '';
       return '<div class="sheet-layer" style="z-index:' + (60 + index) + '">' +
         '<div class="sheet-backdrop" data-action="close-sheet"></div>' +
         '<' + tag + ' class="sheet sheet--' + sheet.type + '" role="dialog" aria-modal="true" aria-label="' + esc(sheetLabel(sheet)) + '" tabindex="-1"' + formAttrs + '>' +
@@ -1347,7 +1656,7 @@
     if (sheet.type === 'weight') return weightSheetHTML();
     if (sheet.type === 'confirm-reset') return confirmSheetHTML({
       kicker: 'RESET DEMO DATA', title: '恢复体验数据？',
-      body: '这会清除你调整过的健身偏好、新增的训练与体重记录，并恢复为初始体验档案。此操作无法撤销。',
+      body: '这会清除你调整过的健身偏好、新增的训练、体重与睡眠记录，并恢复为初始体验档案。此操作无法撤销。',
       iconName: 'refresh', confirmLabel: '确认恢复', confirmAction: 'reset-data', cancelLabel: '再想想'
     });
     if (sheet.type === 'quit') return confirmSheetHTML({
@@ -1358,6 +1667,7 @@
     if (sheet.type === 'about') return aboutSheetHTML();
     if (sheet.type === 'dish') return dishSheetHTML(sheet.data.meal);
     if (sheet.type === 'nutrition') return nutritionSheetHTML();
+    if (sheet.type === 'sleep') return sleepSheetHTML();
     if (sheet.type === 'complete') return completeSheetHTML(sheet.data);
     return '';
   }
@@ -1367,6 +1677,7 @@
   }
 
   function courseChipLabel(plan) {
+    if (plan.sleepAdjusted) return '睡眠恢复 · 轻柔舒展';
     if (plan.isRecovery) return '恢复日 · 轻量舒展';
     if (plan.isDaily) return '今日推荐 · ' + plan.categoryLabel;
     return plan.categoryLabel + '训练';
@@ -1534,12 +1845,13 @@
       '<div class="about-body">' +
         '<div class="about-brand">' + brandMark(52) + '<div><p class="overline">DONGKE FITNESS</p><h2>动刻</h2></div></div>' +
         '<p class="about-lead">动在此刻，练得刚刚好。</p>' +
-        '<p class="about-text">动刻是一款轻量的健身与配餐推荐小程序。它会根据你的目标、运动水平、可用时间、训练场地与重点部位，结合最近的训练记录，为你生成每天的训练建议，并按目标、体重与饮食偏好安排每日三餐。</p>' +
+        '<p class="about-text">动刻是一款轻量的健身与配餐推荐小程序。它会根据你的目标、运动水平、可用时间、训练场地与重点部位，结合最近的训练记录，为你生成每天的训练建议，并按目标、体重与饮食偏好安排每日三餐。昨晚的睡眠质量也会联动今天的训练强度与配餐建议。</p>' +
         '<div class="about-features">' +
           '<div><span>' + icon('target', 18) + '</span><b>个性化推荐</b><p>目标、水平、场地、时长与恢复状态共同参与推荐。</p></div>' +
           '<div><span>' + icon('play', 18) + '</span><b>完整跟练</b><p>热身、主训练、组间休息与拉伸一个不少，自动计时，动作处可看视频指导。</p></div>' +
           '<div><span>' + icon('meal', 18) + '</span><b>科学配餐</b><p>按目标与体重估算热量和三大营养素，早餐、午餐、晚餐科学搭配。</p></div>' +
-          '<div><span>' + icon('chart', 18) + '</span><b>本地记录</b><p>训练与体重数据只保存在当前浏览器，不上传服务器。</p></div>' +
+          '<div><span>' + icon('sleep', 18) + '</span><b>睡眠联动</b><p>记录昨晚睡眠质量，自动调整今日训练强度，并同步配餐提示。</p></div>' +
+          '<div><span>' + icon('chart', 18) + '</span><b>本地记录</b><p>训练、睡眠与体重数据只保存在当前浏览器，不上传服务器。</p></div>' +
         '</div>' +
         '<div class="about-disclaimer"><b>' + icon('shield', 16) + '健康提示</b><p>本应用提供一般性健身信息，不能替代医生、康复师或专业教练的诊断与指导。如你存在慢性疾病、伤病史，或训练中出现胸痛、头晕、关节刺痛等不适，请立即停止并寻求专业意见。</p></div>' +
         '<p class="about-version">版本 ' + APP_VERSION + ' · 纯前端离线可用 · 数据保存在本机</p>' +
@@ -2513,6 +2825,15 @@
       case 'meal-open-settings':
         openSheet({ type: 'nutrition', data: {} });
         break;
+      case 'sleep-open':
+        openSheet({ type: 'sleep', data: {} });
+        break;
+      case 'sleep-go': {
+        var sleepTab = target.dataset.tab === 'meal' ? 'meal' : 'home';
+        clearSheets();
+        navigate(sleepTab, { top: true });
+        break;
+      }
       case 'set-plan-mode':
         ui.planMode = target.dataset.mode === 'library' ? 'library' : 'plan';
         ui.scroll.plan = 0;
@@ -2751,9 +3072,15 @@
     handleAction(target.dataset.action, target);
   }
 
+  function onInput(event) {
+    var target = event.target;
+    if (!target) return;
+    if (target.id === 'sleep-hours-input' || target.name === 'sleep-quality') updateSleepPreview();
+  }
+
   function onSubmit(event) {
     var form = event.target;
-    if (!form || (form.dataset.form !== 'weight' && form.dataset.form !== 'nutrition')) return;
+    if (!form || (form.dataset.form !== 'weight' && form.dataset.form !== 'nutrition' && form.dataset.form !== 'sleep')) return;
     event.preventDefault();
     if (form.dataset.form === 'weight') {
       var input = form.querySelector('#weight-input');
@@ -2771,6 +3098,44 @@
       closeSheet();
       refreshView();
       showToast('体重已记录，消耗估算已更新', 'scale');
+      return;
+    }
+
+    if (form.dataset.form === 'sleep') {
+      var sleepHoursInput = form.querySelector('#sleep-hours-input');
+      var sleepQualityInput = form.querySelector('input[name="sleep-quality"]:checked');
+      var sleepHours = Number(sleepHoursInput ? sleepHoursInput.value : '');
+      if (!isFinite(sleepHours) || sleepHours < 3 || sleepHours > 12) {
+        showToast('请输入 3–12 小时之间的睡眠时长', 'info');
+        if (sleepHoursInput) sleepHoursInput.focus();
+        return;
+      }
+      if (!sleepQualityInput || !D.SLEEP_QUALITY_LABELS[Number(sleepQualityInput.value) - 1]) {
+        showToast('请选择昨晚的睡眠质量', 'info');
+        return;
+      }
+      var sleepFactors = [];
+      var factorInputs = form.querySelectorAll('input[name="sleep-factor"]:checked');
+      Array.prototype.forEach.call(factorInputs, function (input) {
+        if (D.SLEEP_FACTORS.indexOf(input.value) >= 0 && sleepFactors.indexOf(input.value) < 0) sleepFactors.push(input.value);
+      });
+      var sleepEntry = E.normalizeSleepEntry({
+        hours: sleepHours,
+        quality: Number(sleepQualityInput.value),
+        factors: sleepFactors,
+        updatedAt: new Date().toISOString()
+      });
+      if (!sleepEntry) {
+        showToast('睡眠记录无法保存，请检查输入', 'info');
+        return;
+      }
+      if (!state.sleepLogs || typeof state.sleepLogs !== 'object') state.sleepLogs = {};
+      state.sleepLogs[todayKey()] = sleepEntry;
+      saveState();
+      closeSheet();
+      refreshView();
+      focusSelector('[data-action="sleep-open"]');
+      showToast('睡眠已记录，今日训练与配餐已同步', 'sleep');
       return;
     }
 
@@ -2918,6 +3283,7 @@
     saveState();
 
     document.addEventListener('click', onClick);
+    document.addEventListener('input', onInput);
     document.addEventListener('submit', onSubmit);
     document.addEventListener('keydown', onKeydown);
     document.addEventListener('visibilitychange', onVisibilityChange);

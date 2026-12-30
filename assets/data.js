@@ -1031,6 +1031,13 @@
     }
   ];
 
+  var SLEEP_FACTORS = [
+    '入睡困难', '夜醒或早醒', '精神压力', '睡前刷手机',
+    '咖啡或茶', '酒精', '运动太晚', '环境干扰'
+  ];
+
+  var SLEEP_QUALITY_LABELS = ['很差', '一般', '尚可', '不错', '很好'];
+
   var TIPS = [
     { tag: '吃动平衡', icon: 'drop', title: '训练后 30–60 分钟内，补一份碳水 + 优质蛋白', body: '比如一根香蕉配一杯无糖酸奶。及时补充能量，能让下一次训练状态更好。' },
     { tag: '恢复力', icon: 'moon', title: '睡眠，是最便宜的恢复手段', body: '今晚试着比平时早睡 30 分钟。肌肉是在休息时变强的，不是在训练时。' },
@@ -1054,6 +1061,8 @@
     MEAL_META: MEAL_META,
     DIET_META: DIET_META,
     ACTIVITY_META: ACTIVITY_META,
+    SLEEP_FACTORS: SLEEP_FACTORS,
+    SLEEP_QUALITY_LABELS: SLEEP_QUALITY_LABELS,
     TIPS: TIPS
   };
 })(typeof window !== 'undefined' ? window : globalThis);

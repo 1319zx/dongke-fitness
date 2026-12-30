@@ -1,7 +1,7 @@
 {
   "name": "动刻 DONGKE · 健身推荐",
   "short_name": "动刻",
-  "description": "根据你的目标、水平、时间与场地推荐每日训练，并按目标与体重安排每日三餐。",
+  "description": "根据你的目标、水平、时间与场地推荐每日训练，按目标与体重安排每日三餐，并根据睡眠质量联动训练强度与配餐提醒。",
   "lang": "zh-CN",
   "dir": "ltr",
   "start_url": "../index.html",
